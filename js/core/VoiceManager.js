@@ -27,18 +27,58 @@ const SPIRIT_MODES = Object.freeze({
 });
 
 /**
- * ONLY allow genuinely natural Neural / Online TTS voices.
- * Legacy offline OS SAPI5 voices ("Microsoft Zira Desktop", "Microsoft David Desktop",
- * "eSpeak") sound harsh and robotic in Electron/Desktop builds and are intentionally
- * bypassed in favor of SYLVA's warm WebAudio harmonic spirit-voice.
+ * SYLVA is an old ghost wizard (he/him). Every scripted line ships as a recorded clip
+ * (`public/assets/voice/*.mp3`, see tools/voice/). Web Speech is only a last resort for
+ * text that has no clip, and then ONLY a natural male Neural / Online voice, read slow
+ * and low. Legacy SAPI5 voices ("Microsoft David Desktop", "eSpeak") are never used.
  */
 const NEURAL_VOICE_PATTERNS = Object.freeze([
-  /microsoft\s+(aria|sonia|jenny|libby|emma|ava|natasha|clara|maisie)\s+online/i,
-  /\bonline\s*\(natural\)/i,
-  /\bneural\b/i,
-  /google\s+uk\s+english\s+female/i,
-  /samantha\s*\(enhanced\)|serena\s*\(enhanced\)/i,
+  /microsoft\s+(ryan|thomas|george|guy|christopher|davis|andrew|brian|eric|roger|steffan)\s+online/i,
+  /google\s+uk\s+english\s+male/i,
+  /daniel\s*\((enhanced|premium)\)|arthur\s*\((enhanced|premium)\)/i,
 ]);
+
+/** Where the recorded SYLVA clips live (copied from public/ into the build). */
+const VOICE_CLIP_DIR = './assets/voice/';
+
+/** Same text test used when the clips were rendered: ignores case, spacing and punctuation. */
+function normalizeLine(text) {
+  return String(text || '')
+    .replace(/^SYLVA:\s*/i, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+/** Loads a file as an ArrayBuffer; falls back to XHR where fetch() refuses file:// (Electron). */
+function loadArrayBuffer(url) {
+  const viaXhr = () => new Promise((resolve, reject) => {
+    if (typeof XMLHttpRequest === 'undefined') {
+      reject(new Error('No XMLHttpRequest'));
+      return;
+    }
+    const xhr = new XMLHttpRequest();
+    xhr.open('GET', url, true);
+    xhr.responseType = 'arraybuffer';
+    xhr.onload = () => {
+      // file:// answers with status 0
+      if ((xhr.status === 0 || (xhr.status >= 200 && xhr.status < 300)) && xhr.response) {
+        resolve(xhr.response);
+      } else {
+        reject(new Error(`HTTP ${xhr.status}`));
+      }
+    };
+    xhr.onerror = () => reject(new Error('XHR failed'));
+    xhr.send();
+  });
+  if (typeof fetch !== 'function') return viaXhr();
+  return fetch(url)
+    .then((res) => {
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.arrayBuffer();
+    })
+    .catch(() => viaXhr());
+}
 
 /**
  * Splits long text into natural sentence chunks (<= 170 chars) so Neural TTS
@@ -76,8 +116,9 @@ function splitIntoSpeechChunks(text) {
  * Verdant Rift v6.4 — SYLVA Spirit Vocal-Chime & Neural Voice Engine (`VoiceManager`).
  *
  * Designed for crisp, warm audio across BOTH Desktop (Electron) and Browser builds:
- *  1. Studio Drop-In Priority: Plays `./assets/voice/${lineId}.${ext}` through
- *     `AudioManager.voiceBus` when registered in `STUDIO_VOICE_MANIFEST`.
+ *  1. Recorded Ghost-Wizard Voice: plays `./assets/voice/${lineId}.mp3` (listed in
+ *     `assets/voice/manifest.json`, rendered by tools/voice/) through `AudioManager.voiceBus`
+ *     whenever the clip's recorded text matches the on-screen line.
  *  2. Neural-Only Spoken TTS: Uses `window.speechSynthesis` ONLY when a genuine
  *     Neural / Online Natural voice is installed (never harsh legacy Windows SAPI5 TTS).
  *  3. Warm WebAudio Sanctuary Spirit Voice (Default in Electron Desktop):
@@ -87,9 +128,14 @@ function splitIntoSpeechChunks(text) {
 export class VoiceManager {
   static STUDIO_VOICE_MANIFEST = Object.create(null);
 
-  static registerStudioLine(lineId, ext = 'ogg') {
-    if (lineId) VoiceManager.STUDIO_VOICE_MANIFEST[lineId] = ext;
+  static registerStudioLine(lineId, ext = 'ogg', meta = null) {
+    if (!lineId) return;
+    VoiceManager.STUDIO_VOICE_MANIFEST[lineId] = ext;
+    if (meta) VoiceManager.STUDIO_VOICE_META[lineId] = meta;
   }
+
+  /** lineId -> { text, duration } for recorded clips (filled from manifest.json) */
+  static STUDIO_VOICE_META = Object.create(null);
 
   constructor(audioManager, uiManager) {
     this.audio = audioManager;
@@ -129,7 +175,55 @@ export class VoiceManager {
     this._activeSources = [];
     this._audioBufferCache = new Map();
 
+    // Recorded clip manifest: lineId -> { text, duration }; normalized text -> lineId
+    this._clipTextIndex = new Map();
+    this._manifestLoaded = false;
+    this._manifestPromise = this._loadClipManifest();
+
     this._initSpeechVoices();
+  }
+
+  _loadClipManifest() {
+    const done = (manifest) => {
+      const clips = manifest && manifest.clips ? manifest.clips : {};
+      for (const [id, meta] of Object.entries(clips)) {
+        VoiceManager.registerStudioLine(id, 'mp3', meta);
+      }
+      for (const [id, meta] of Object.entries(VoiceManager.STUDIO_VOICE_META)) {
+        if (meta && meta.text) this._clipTextIndex.set(normalizeLine(meta.text), id);
+      }
+      this._manifestLoaded = true;
+    };
+    if (typeof window === 'undefined') {
+      done(null);
+      return Promise.resolve();
+    }
+    return loadArrayBuffer(`${VOICE_CLIP_DIR}manifest.json`)
+      .then((buf) => done(JSON.parse(new TextDecoder('utf-8').decode(buf))))
+      .catch(() => done(null));
+  }
+
+  /**
+   * Finds the recorded clip for a line. A clip only plays when its recorded text matches
+   * what is on screen, so an edited line falls back instead of saying the wrong words.
+   */
+  _findClip(lineId, text) {
+    const norm = normalizeLine(text);
+    const meta = lineId ? VoiceManager.STUDIO_VOICE_META[lineId] : null;
+    if (lineId && VoiceManager.STUDIO_VOICE_MANIFEST[lineId]) {
+      if (!meta || !meta.text || normalizeLine(meta.text) === norm) {
+        return { id: lineId, ext: VoiceManager.STUDIO_VOICE_MANIFEST[lineId], meta };
+      }
+    }
+    const byText = this._clipTextIndex.get(norm);
+    if (byText) {
+      return {
+        id: byText,
+        ext: VoiceManager.STUDIO_VOICE_MANIFEST[byText] || 'mp3',
+        meta: VoiceManager.STUDIO_VOICE_META[byText] || null,
+      };
+    }
+    return null;
   }
 
   get isSpeaking() {
@@ -140,7 +234,13 @@ export class VoiceManager {
     if (!this._neuralVoice) this._refreshSpeechVoices();
     return this._neuralVoice
       ? `${this._neuralVoice.name} (${this._neuralVoice.lang})`
-      : 'SYLVA Sanctuary Spirit Synth (WebAudio)';
+      : 'SYLVA Spirit Synth (WebAudio fallback)';
+  }
+
+  /** True when this line will play SYLVA's recorded ghost-wizard voice */
+  hasRecordedLine(lineId, text = null) {
+    const entry = lineId ? VOICE_SCRIPT[lineId] : null;
+    return Boolean(this._findClip(lineId, text || entry?.text || ''));
   }
 
   setSubtitleHandler(fn) {
@@ -279,7 +379,12 @@ export class VoiceManager {
     if (!cleaned) return;
 
     const wordCount = cleaned.split(/\s+/).filter(Boolean).length;
-    const durationSec = opts.duration || entry?.duration || Math.max(4.5, wordCount * 0.42 + 1.8);
+    let durationSec = opts.duration || entry?.duration || Math.max(4.5, wordCount * 0.42 + 1.8);
+    // SYLVA speaks slowly: keep the subtitle up for as long as his recorded line lasts
+    const clipNow = this._manifestLoaded ? this._findClip(lineId, cleaned) : null;
+    if (clipNow?.meta?.duration) {
+      durationSec = Math.max(durationSec, clipNow.meta.duration - 0.6);
+    }
 
     if (!opts.silentSubtitles) {
       if (this._subtitleHandler) {
@@ -305,11 +410,22 @@ export class VoiceManager {
     this.cancel(false);
     const token = ++this._playToken;
 
-    // 1. Studio Voice Drop-In (.ogg/.mp3)
-    const studioExt = lineId ? VoiceManager.STUDIO_VOICE_MANIFEST[lineId] : null;
-    if (studioExt) {
-      const ext = studioExt === 'mp3' ? 'mp3' : 'ogg';
-      this._playStudioRecording(lineId, ext, cleaned, token);
+    if (!this._manifestLoaded) {
+      // Boot race: the first line can arrive before manifest.json. Wait, then route.
+      this._manifestPromise.then(() => {
+        if (token === this._playToken) this._routeSpeech(lineId, cleaned, opts, token);
+      });
+      return;
+    }
+    this._routeSpeech(lineId, cleaned, opts, token);
+  }
+
+  _routeSpeech(lineId, cleaned, opts, token) {
+    // 1. Recorded ghost-wizard clip (.mp3/.ogg)
+    const clip = this._findClip(lineId, cleaned);
+    if (clip) {
+      const ext = clip.ext === 'ogg' ? 'ogg' : 'mp3';
+      this._playStudioRecording(clip.id, ext, cleaned, token);
       return;
     }
 
@@ -337,8 +453,8 @@ export class VoiceManager {
 
     const key = typeof lineId === 'string' ? lineId : '';
     const profile = (key.startsWith('intro_') || key.startsWith('outro_'))
-      ? { rate: opts.rate ?? 0.91, pitch: opts.pitch ?? 0.97 }
-      : { rate: opts.rate ?? 0.95, pitch: opts.pitch ?? 0.99 };
+      ? { rate: opts.rate ?? 0.80, pitch: opts.pitch ?? 0.55 }
+      : { rate: opts.rate ?? 0.84, pitch: opts.pitch ?? 0.6 };
 
     const wordCount = text.split(/\s+/).filter(Boolean).length;
     const watchdogMs = Math.max(4500, Math.ceil((wordCount / 1.9) * 1000) + 4500);
@@ -441,16 +557,19 @@ export class VoiceManager {
       const ctx = this.audio.ctx;
       let buffer = this._audioBufferCache.get(lineId);
       if (!buffer) {
-        const res = await fetch(`./assets/voice/${lineId}.${ext}`);
-        if (!res.ok) throw new Error('Studio voice clip missing');
-        const arr = await res.arrayBuffer();
-        buffer = await ctx.decodeAudioData(arr);
+        const arr = await loadArrayBuffer(`${VOICE_CLIP_DIR}${lineId}.${ext}`);
+        buffer = await new Promise((resolve, reject) => {
+          const p = ctx.decodeAudioData(arr, resolve, reject);
+          if (p && typeof p.then === 'function') p.then(resolve, reject);
+        });
         this._audioBufferCache.set(lineId, buffer);
       }
 
       if (token !== this._playToken) return;
 
       this._restorePhraseGain();
+      // Clips carry their own airy whisper and reverb: open the warmth filter fully
+      this._setWarmth(11000);
       const src = ctx.createBufferSource();
       src.buffer = buffer;
       src.connect(this._phraseOut);
@@ -499,6 +618,7 @@ export class VoiceManager {
     if (!ctx || !this._phraseOut) return;
 
     this._restorePhraseGain();
+    this._setWarmth(2650);
 
     const mode = this._pickMode(seedKey);
     let seed = this._hashString(seedKey || text) || 1337;
@@ -530,7 +650,7 @@ export class VoiceManager {
         noteIdx = Math.max(0, Math.min(mode.length - 1, noteIdx + step));
       }
 
-      const targetFreq = mode[noteIdx];
+      const targetFreq = mode[noteIdx] * 0.5; // SYLVA is an old man: an octave lower
       const startFreq = targetFreq * (isFirst ? 0.965 : 0.985 + nextRand() * 0.025);
       const vowelA = SPIRIT_VOWELS[Math.floor(nextRand() * SPIRIT_VOWELS.length)];
       const vowelB = SPIRIT_VOWELS[Math.floor(nextRand() * SPIRIT_VOWELS.length)];
@@ -655,6 +775,13 @@ export class VoiceManager {
       chime.stop(startTime + Math.min(0.62, dur * 1.55));
       this._activeSources.push(chime);
     }
+  }
+
+  _setWarmth(hz) {
+    if (!this._warmLowpass || !this.audio?.ctx) return;
+    const now = this.audio.ctx.currentTime;
+    this._warmLowpass.frequency.cancelScheduledValues(now);
+    this._warmLowpass.frequency.setValueAtTime(hz, now);
   }
 
   _restorePhraseGain() {

@@ -6,3 +6,5 @@ tests/ai/reports/
 test-results/
 *.log
 .DS_Store
+*.onnx
+voices-*.bin
