@@ -1416,8 +1416,8 @@ export class CinematicDirector {
             </div>
             <div class="vr-cred-block">
               <div class="vr-cred-role">Audio, Synthesis & Voice of SYLVA</div>
-              <div class="vr-cred-name">Sanctuary Spirit Voice & Procedural Soundscape</div>
-              <div class="vr-cred-detail">Adaptive Biome Stems · Spatial Resonance Foley · SYLVA Spoken Dialogue</div>
+              <div class="vr-cred-name">Procedural Soundscape · SYLVA, the Old Ghost Wizard</div>
+              <div class="vr-cred-detail">SYLVA voiced with Kokoro-82M text-to-speech (Apache 2.0) · Adaptive Biome Stems · Spatial Resonance Foley</div>
             </div>
             <div class="vr-cred-block">
               <div class="vr-cred-role">Rift Gauntlet Model</div>

@@ -1,0 +1,209 @@
+{
+  "voice": "Kokoro-82M bm_lewis, old ghost wizard chain",
+  "clips": {
+    "err_bloom_death": {
+      "text": "Stalker Blooms strike only what moves. Hold completely still beneath their amber beam.",
+      "duration": 7.72
+    },
+    "err_mire": {
+      "text": "The enchanted mire reclaims the careless. Returning you to the nearest Wayshrine.",
+      "duration": 7.57
+    },
+    "err_veil": {
+      "text": "The Purge Veil dispels rifts and returns Relics to their plinth. Cast around or through it.",
+      "duration": 8.3
+    },
+    "intro_01": {
+      "text": "They tore the sky to conquer time...",
+      "duration": 3.99
+    },
+    "intro_02": {
+      "text": "...and the forest answered.",
+      "duration": 3.19
+    },
+    "intro_03": {
+      "text": "Awaken, Echo. Mend what was broken.",
+      "duration": 4.37
+    },
+    "lore_01": {
+      "text": "Weaver Archive I: We carved moonstone from fallen stars so distance would bow to our hands. Back then, the forest still knelt outside our walls.",
+      "duration": 13.71
+    },
+    "lore_02": {
+      "text": "Weaver Archive II: Stray rifts began bleeding seasons across courtyards. We raised Purge Veils and Chronos Domes not as locks, but as bandages against our own ambition.",
+      "duration": 15.37
+    },
+    "lore_03": {
+      "text": "Conservatory Log I: The forest learned to weave back. Its blossoms grew lenses of living amber—hunting every restless step, sparing only stillness.",
+      "duration": 13.65
+    },
+    "lore_04": {
+      "text": "Conservatory Log II: The Blooms were never cruel. They simply refused to let hurried footsteps trample the quiet roots healing the stone.",
+      "duration": 12.27
+    },
+    "lore_05": {
+      "text": "Aqueduct Tablet I: When our stone arches crumbled into the mire, we spun solid walkways from noon light—bridges that vanish the moment we lose focus.",
+      "duration": 13.54
+    },
+    "lore_06": {
+      "text": "Aqueduct Tablet II: A beam of sun can sever or shelter. The wisest Weavers learned to stand behind their own light before stepping forward.",
+      "duration": 12.83
+    },
+    "lore_07": {
+      "text": "Grotto Etching I: Deep below the aqueducts, ancient tree roots fused with moonstone quartz. A single sunbeam split through these prisms could wake an entire cavern.",
+      "duration": 14.54
+    },
+    "lore_08": {
+      "text": "Grotto Etching II: The High Council argued whether to shatter the Heartwood seed. One Weaver alone refused—and hid a key of pure light in the dark.",
+      "duration": 13.2
+    },
+    "lore_09": {
+      "text": "Observatory Folio I: Space was not enough. We bent the passing of seconds into violet domes, hoping to freeze the twilight before our citadel fell.",
+      "duration": 13.83
+    },
+    "lore_10": {
+      "text": "Observatory Folio II: Time slowed for the stones, yet the Heartwood kept growing in silence. Even a century compressed to a breath cannot outrun life.",
+      "duration": 14.1
+    },
+    "lore_11": {
+      "text": "Spire Chronicle I: We built this tower to reach the fracture above the clouds. Instead, the great roots pulled the tower downward to drink the sky.",
+      "duration": 12.7
+    },
+    "lore_12": {
+      "text": "Spire Chronicle II: Look before you leap—for a rift is a mirror that remembers where you stood, and reveals where you are meant to arrive.",
+      "duration": 11.6
+    },
+    "lore_13": {
+      "text": "Gale Canticle I: Above the canyon mist, the forest exhaled rivers of emerald wind. Through our rifts, those currents carried both stone and spirit.",
+      "duration": 13.29
+    },
+    "lore_14": {
+      "text": "Gale Canticle II: Before the final seal closed, the lone dissenter folded their own memory into the Vestibule—waiting for hands that would mend, not rule.",
+      "duration": 13.88
+    },
+    "lore_15": {
+      "text": "Heartwood Verse I: Look at your gauntlet, Initiate. The forest did not trap you in the Sanctum—it kept you safe until the fracture was ready to heal.",
+      "duration": 12.36
+    },
+    "lore_16": {
+      "text": "Heartwood Verse II: I am the voice you left behind to guide yourself home. Unite the three wings, and let the canopy breathe whole once more.",
+      "duration": 12.51
+    },
+    "outro_01": {
+      "text": "The three seals answer as one. Ancient roots awaken in gold.",
+      "duration": 6.55
+    },
+    "outro_02": {
+      "text": "Light pours back through sunken grottos, broken aqueducts, and sky spires.",
+      "duration": 7.06
+    },
+    "outro_03": {
+      "text": "The rift is healed, Weaver. Step softly into the golden dawn.",
+      "duration": 6.13
+    },
+    "react_aether_first": {
+      "text": "Ride the Aether Current freely—press Space at any moment to leap cleanly out of the stream.",
+      "duration": 7.88
+    },
+    "react_bloom_freeze": {
+      "text": "Yes—just like that. Beneath the amber beam, stillness makes you invisible to the Bloom.",
+      "duration": 7.83
+    },
+    "react_chronos_first": {
+      "text": "Time bows inside the Chronos Dome while your own footsteps remain free.",
+      "duration": 6.69
+    },
+    "react_heartwood_awaken": {
+      "text": "The sky-fracture closes. The forest and the craft are whole again—welcome home, Weaver.",
+      "duration": 8.03
+    },
+    "react_heartwood_ready": {
+      "text": "All three wings sing as one. Step onto the central dais and awaken the Heartwood Core.",
+      "duration": 7.98
+    },
+    "react_prism_first": {
+      "text": "The crystal sings with solar fire. Rotate your Prism with the wheel or Z and C to lock cleanly onto receivers, Blooms, or open rifts.",
+      "duration": 12.36
+    },
+    "react_wing_sealed": {
+      "text": "A cathedral wing resonates in harmony. Its seal will endure even if you fall.",
+      "duration": 7.57
+    },
+    "zone_0": {
+      "text": "Awaken, Initiate. Cast Emerald and Solar Rifts onto pale Moonstone—peer through folded space and leapfrog toward the sunlit arch.",
+      "duration": 11.71
+    },
+    "zone_1": {
+      "text": "Velocity endures across every fold. Plunge into the first well to claim the Relic on the central island, then carry it into the deeper shaft to soar across the abyss.",
+      "duration": 13.8
+    },
+    "zone_10": {
+      "text": "No sky reaches this root-vault—only light you bend yourself. Chain twin Resonance Prisms across the glowing mire, then fold that beam skyward onto the elevated vault.",
+      "duration": 14.48
+    },
+    "zone_11": {
+      "text": "High above the mist turns the Chronos Observatory. Bend time over the southern pendulum until twin shuttles align, then ride slowed clockwork to the northern astrolabe.",
+      "duration": 14.53
+    },
+    "zone_12": {
+      "text": "Drop your Relic into the Chronos shaft so it drifts in slowed air while you cross the Purge Veil, then tame the twilight Observatory and refract light through the final sanctum.",
+      "duration": 14.19
+    },
+    "zone_13": {
+      "text": "The Sunken Spire once pierced the clouds before the roots drew it earthward. Awaken the vertical Aether Updraft, tame the stone lift, and peer down the shaft to reclaim what you left below.",
+      "duration": 15.36
+    },
+    "zone_14": {
+      "text": "Trust the view through your rifts. Cast over the high clerestory to scout the watchful cloister, then carry your Relic into the deep spire well to fling onto the upper rampart.",
+      "duration": 13.71
+    },
+    "zone_15": {
+      "text": "You stand above the canopy in the Gale Sanctum. Fold one emerald wind stream across four directions—ride north, sling west, rise skyward from floor Moonstone, and carry both Relics home.",
+      "duration": 16.13
+    },
+    "zone_16": {
+      "text": "Awaken the sky-geyser, fold it off the arch overhead to cross into the Chronos Bastion, and thread a golden beam through canyon glass to unseal the Three-Lock Spire.",
+      "duration": 13.4
+    },
+    "zone_17": {
+      "text": "The Heartwood rises ahead. Every art you mastered—Sunbeams, still time, refracted flame, and emerald wind—must turn as one mechanism to open the final threshold.",
+      "duration": 14.65
+    },
+    "zone_18": {
+      "text": "Behold the Heartwood Crown. Three wings bind the ancient canopy—Chronos to the West, Aether to the East, and Refracted Sun to the North. Awaken all three seals to heal the rift.",
+      "duration": 15.14
+    },
+    "zone_2": {
+      "text": "Purge Veils unravel carried Relics and sever wild rifts—yet space can still be folded through their mist. Unlock the elevated Glass Vault and awaken the Great Seal.",
+      "duration": 14.47
+    },
+    "zone_3": {
+      "text": "The seal yields. Behold the Stillness Causeway—launch onto the aqueduct terrace, awaken the violet Chronos Dome to tame the racing shuttle, and hold still beneath the Blooms.",
+      "duration": 14.36
+    },
+    "zone_4": {
+      "text": "Purge Veils sever wild fractures and unravel carried Relics. Unseal the cloister vault, fold space back through the mist, and let slowed time lift you over the second threshold.",
+      "duration": 15.0
+    },
+    "zone_5": {
+      "text": "Enter the Whispering Conservatory. Stalker Blooms hunt only motion—flank behind them from cover, drop them through floor Moonstone, or carry a Runic Relic to shield your stride.",
+      "duration": 14.61
+    },
+    "zone_6": {
+      "text": "An Elder Bloom crowns the northern dais. Bend the conservatory’s Solar Beam through folded stone to wither its petals, shield yourself with Runic stone, and unseal the Briar Sanctum.",
+      "duration": 15.23
+    },
+    "zone_7": {
+      "text": "Welcome to the Sunbeam Aqueducts. Weave one golden walkway across three rising tiers of ruined stone—lift the eastern relics and span the northern abyss.",
+      "duration": 13.31
+    },
+    "zone_8": {
+      "text": "Light can shelter as swiftly as it carries. Project the Sunbeam skyward from floor Moonstone to blind the Stalker Blooms, then repurpose that very beam to bridge the northern viaduct.",
+      "duration": 14.95
+    },
+    "zone_9": {
+      "text": "Descend beneath the roots into the Crystal Grottos. Capture the high Solar Beam through Moonstone first, then dial your Resonance Prism to pierce glass and wither what guards the dark.",
+      "duration": 14.84
+    }
+  }
+}

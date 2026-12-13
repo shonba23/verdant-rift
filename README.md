@@ -6,7 +6,7 @@ A stylized 3D first-person puzzle expedition through an overgrown sanctuary. Wea
 paired rifts onto Moonstone surfaces to walk (or fall) through space, steer prism
 beams, ride Aether Currents, slow time inside Chronos Domes, and slip past Stalker
 Blooms that hunt anything that moves. Three prologue trials and eight chapters lead to
-the Heartwood Core, guided by the spirit SYLVA.
+the Heartwood Core, guided by SYLVA, the ghost of an old wizard.
 
 Built from scratch in JavaScript with Three.js. Almost all art, textures and audio are
 generated in code.
@@ -43,6 +43,10 @@ npm test             # unit tests (Vitest)
 npm run desktop:build  # Windows installer via Electron (run on Windows)
 ```
 
+SYLVA's lines are pre-recorded MP3s in `public/assets/voice/`. After changing any line
+he speaks, re-render it (see `tools/voice/README.md`); `npm test` fails if a clip no
+longer matches its on-screen text.
+
 `tests/` also holds a Playwright play-test bot and an AI playtester
 (`node tests/ai-playtest.mjs 1-19`) that try to solve each level on their own.
 
@@ -50,6 +54,8 @@ npm run desktop:build  # Windows installer via Electron (run on Windows)
 
 - Game design and development: Shon Bashonik
 - Rift gauntlet: Hand model made with [Meshy](https://www.meshy.ai), licensed CC BY 4.0
+- Voice of SYLVA: [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) text-to-speech
+  (Apache 2.0, voice `bm_lewis`), aged and made ghostly by `tools/voice/generate.py`
 - Built with [Three.js](https://threejs.org), [Vite](https://vitejs.dev) and
   [Electron](https://www.electronjs.org)
 - Fonts: Cinzel and Inter via Fontsource (SIL Open Font License)
