@@ -4,7 +4,7 @@ import { buildZone } from './level-helpers.js';
 // The Sanctuary floor tiles, wall panels, door archways and torches are visual only:
 // they must never become something the player, rifts or laser beams can hit.
 describe('sanctuary architecture is visual only', () => {
-  for (const z of [0, 2, 5, 12]) {
+  for (const z of [0, 1, 2, 5, 12, 18]) {
     it(`zone ${z}: decorations are not collision or raycast targets`, () => {
       const { physics, zone } = buildZone(z);
       const hitMeshes = new Set([...physics.raycastMeshes, ...physics.laserMeshes]);
@@ -26,5 +26,18 @@ describe('sanctuary architecture is visual only', () => {
     expect(mats.has(world.textures.get('sanctuaryWall'))).toBe(true);
     expect(mats.has(world.textures.get('floor'))).toBe(true);
     expect(mats.has(world.textures.get('floorMedallion'))).toBe(true);
+  });
+
+  it('meadow ruins, chasm grass islands and the Heartwood Tree are built as scenery', () => {
+    const z0 = buildZone(0).zone;
+    expect(z0.meadowRuinCount).toBeGreaterThan(0);
+    const { zone: z1 } = buildZone(1);
+    expect(z1.floatingLeafCount).toBeGreaterThan(0);
+    expect(z1.grassBedCount).toBeGreaterThan(0);
+    const { zone: z18, world } = buildZone(18);
+    expect(z18.heartwoodTreeBuilt).toBe(true);
+    let glow = false;
+    z18.group.traverse((o) => { if (o.isMesh && o.material === world.textures.get('heartwoodGlow')) glow = o.userData.decorative === true; });
+    expect(glow).toBe(true);
   });
 });
