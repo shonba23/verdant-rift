@@ -199,3 +199,23 @@ describe('gauntlet signature moves', () => {
     expect(new Set(seen).size).toBe(3);
   });
 });
+
+describe('gauntlet charge colour', () => {
+  it('glows emerald until the emerald rift is open, then solar, then the colour you cast last', () => {
+    const { p, world } = makePlayer();
+    const glow = () => p.hand._chargeKey;
+    p.update(1 / 120, world);
+    expect(glow()).toBe('primary');
+    world.primaryRift = {};
+    p.update(1 / 120, world);
+    expect(glow()).toBe('secondary');
+    world.secondaryRift = {};
+    p._lastCastColor = 'green';
+    p.update(1 / 120, world);
+    expect(glow()).toBe('primary');
+    // the armour's emissive actually turns toward the rift colour
+    const target = p.hand._targetCharge.clone();
+    for (let i = 0; i < 120; i++) p.hand.update(1 / 60, { speed: 0, grounded: true });
+    expect(p.hand._chargeColor.equals(target) || p.hand._chargeColor.clone().sub(target).r < 0.02).toBe(true);
+  });
+});
