@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { QUALITY_PRESETS } from './Constants.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -403,7 +404,8 @@ export class PostProcessStack {
 
   /**
    * Returns true when the HDR EffectComposer pipeline should handle the current frame.
-   * Automatically bypasses on `performance` quality, Bloom Off, or WebGL context loss.
+   * Bypasses when the quality preset has `bloom: false` (the shipped High preset, for neutral
+   * lighting), Bloom Off, or WebGL context loss.
    *
    * @returns {boolean}
    */
@@ -411,7 +413,7 @@ export class PostProcessStack {
     const active = Boolean(
       this.composer &&
       this.enabled &&
-      this.quality !== 'performance' &&
+      QUALITY_PRESETS[this.quality]?.bloom !== false &&
       !this.renderPipeline.isContextLost
     );
     this.metrics.bloomActive = active;
@@ -585,4 +587,4 @@ export class PostProcessStack {
     this.cinematicPass = null;
     this.outputPass = null;
   }
-}
+}
