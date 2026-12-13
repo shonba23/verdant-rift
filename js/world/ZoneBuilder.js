@@ -31,7 +31,7 @@ const WORLD_TILED_STYLES = Object.freeze({
   floor: 4.0, // one Sanctuary Floor Tile per 4 m grid cell
   sanctuaryWall: 4.0,
   cavernRock: 2.8,
-  acid: 3.8,
+  acid: 4.0, // one whirlpool per 4 m hazard tile
   glass: 3.0,
   trimMetal: 2.6,
   moss: 2.4,
@@ -458,6 +458,222 @@ export class ZoneBuilder {
     const ctx = this._makeCtx(zone, world);
     if (typeof spec.buildEntities === 'function') spec.buildEntities(ctx);
     this.placeWallTorches(zone, world);
+    this.placeHazardWaterDecor(zone, world);
+    this.placeGrassBeds(zone, world);
+  }
+
+  /** Solid or hazard colliders of this zone (for keeping decorations clear of gameplay). */
+  static _zoneColliders(zone, world) {
+    const all = world.physics._allColliders ? world.physics._allColliders() : (world.physics.colliders || []);
+    return all.filter((c) => c && c.box && (c.zoneId == null || c.zoneId === zone.zoneId));
+  }
+
+  static _zoneEntityPositions(zone) {
+    const out = [];
+    for (const key of Object.keys(zone)) {
+      const arr = zone[key];
+      if (!Array.isArray(arr)) continue;
+      for (let i = 0; i < arr.length; i++) {
+        const e = arr[i];
+        if (e && e.position && e.position.isVector3) out.push(e.position);
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Sanctuary Deep Water Hazard dressing over every hazard pool: submerged iron spikes
+   * breaking the surface (kept clear of anything standing in the water) and two drifting
+   * mist sheets. Visual only; the hazard collider and kill volume are untouched.
+   */
+  static placeHazardWaterDecor(zone, world) {
+    const boxes = zone._hazardWaterBoxes;
+    zone._hazardWaterBoxes = null;
+    if (!boxes || boxes.length === 0) return;
+    const colliders = this._zoneColliders(zone, world);
+    const spikeMat = world.textures.get('rustIron');
+    const mist1 = world.textures.get('hazardMist');
+    const mist2 = world.textures.get('hazardMist2');
+
+    const spikes = [];
+    let seed = (zone.zoneIndex + 7) * 7919;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    for (const b of boxes) {
+      const top = b.cy + b.sy * 0.5;
+      // Tile centres sit on the box centre and every 4 m from it (matches the whirlpool UVs)
+      const nx = Math.floor((b.sx * 0.5) / 4);
+      const nz = Math.floor((b.sz * 0.5) / 4);
+      for (let i = -nx; i <= nx; i++) {
+        for (let k = -nz; k <= nz; k++) {
+          const tx = b.cx + i * 4;
+          const tz = b.cz + k * 4;
+          for (let n = 0; n < 3; n++) {
+            const ang = rand() * Math.PI * 2;
+            const rad = 1.05 + rand() * 0.75;
+            const x = tx + Math.cos(ang) * rad;
+            const z = tz + Math.sin(ang) * rad;
+            if (Math.abs(x - b.cx) > b.sx * 0.5 - 0.5 || Math.abs(z - b.cz) > b.sz * 0.5 - 0.5) continue;
+            let blocked = false;
+            for (let c = 0; c < colliders.length && !blocked; c++) {
+              const bx = colliders[c].box;
+              if (colliders[c].isHazard) continue;
+              if (bx.max.y <= top - 0.25 || bx.min.y > top + 1.2) continue;
+              if (x > bx.min.x - 0.45 && x < bx.max.x + 0.45 && z > bx.min.z - 0.45 && z < bx.max.z + 0.45) blocked = true;
+            }
+            if (!blocked) spikes.push({ x, z, top, h: 0.75 + rand() * 0.5, tilt: (rand() - 0.5) * 0.35, yaw: rand() * Math.PI });
+          }
+        }
+      }
+
+      // Two mist sheets drifting above the surface
+      for (const [mat, lift, scale] of [[mist1, 0.35, 9], [mist2, 0.95, 13]]) {
+        if (!mat) continue;
+        const g = new THREE.PlaneGeometry(b.sx, b.sz);
+        const uv = g.attributes.uv;
+        for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * (b.sx / scale), uv.getY(i) * (b.sz / scale));
+        g.rotateX(-Math.PI * 0.5);
+        const m = new THREE.Mesh(g, mat);
+        m.position.set(b.cx, top + lift, b.cz);
+        m.renderOrder = 2;
+        m.userData.decorative = true;
+        m.userData.zoneId = zone.zoneId;
+        zone.group.add(m);
+      }
+    }
+
+    if (spikes.length > 0 && spikeMat) {
+      const geo = new THREE.ConeGeometry(0.12, 1, 5);
+      geo.translate(0, 0.5, 0);
+      const inst = new THREE.InstancedMesh(geo, spikeMat, spikes.length);
+      const dummy = new THREE.Object3D();
+      spikes.forEach((s, i) => {
+        dummy.position.set(s.x, s.top - 0.3, s.z);
+        dummy.rotation.set(s.tilt, s.yaw, s.tilt * 0.6);
+        dummy.scale.set(1, s.h, 1);
+        dummy.updateMatrix();
+        inst.setMatrixAt(i, dummy.matrix);
+      });
+      inst.instanceMatrix.needsUpdate = true;
+      inst.userData.decorative = true;
+      inst.userData.zoneId = zone.zoneId;
+      zone.group.add(inst);
+    }
+    zone.hazardSpikeCount = spikes.length;
+  }
+
+  /**
+   * Sanctuary Grass Block beds: 4 m meadow turf cells set into the flagstone floor along the
+   * side walls (alternate rows), each with a low stone curb, bronze corner brackets, grass
+   * tufts and ferns. A cell is used only if nothing in the level touches it, so puzzles,
+   * buttons and paths are never covered. Visual only (no colliders).
+   */
+  static placeGrassBeds(zone, world) {
+    const cells = zone._grassBedCandidates;
+    zone._grassBedCandidates = null;
+    if (!cells || cells.length === 0) return;
+    const colliders = this._zoneColliders(zone, world);
+    const entities = this._zoneEntityPositions(zone);
+    const chosen = [];
+    for (const c of cells) {
+      const minX = c.x - 2.05;
+      const maxX = c.x + 2.05;
+      const minZ = c.z - 2.05;
+      const maxZ = c.z + 2.05;
+      const minY = c.y + 0.05;
+      const maxY = c.y + 2.6;
+      let blocked = false;
+      for (let i = 0; i < colliders.length && !blocked; i++) {
+        const b = colliders[i].box;
+        // shell walls only touch the cell's outer edge; anything reaching inside blocks it
+        if (b.max.x > minX + 0.1 && b.min.x < maxX - 0.1 &&
+            b.max.y > minY && b.min.y < maxY &&
+            b.max.z > minZ + 0.1 && b.min.z < maxZ - 0.1) blocked = true;
+      }
+      for (let i = 0; i < entities.length && !blocked; i++) {
+        const p = entities[i];
+        if (Math.abs(p.x - c.x) < 2.6 && Math.abs(p.z - c.z) < 2.6 && p.y > c.y - 1 && p.y < c.y + 3) blocked = true;
+      }
+      if (!blocked) chosen.push(c);
+    }
+    zone.grassBedCount = chosen.length;
+    if (chosen.length === 0) return;
+
+    const turfGeos = [];
+    const stoneGeos = [];
+    const bronzeGeos = [];
+    const add = (list, geo, x, y, z) => {
+      geo.translate(x, y, z);
+      list.push(geo.index ? geo.toNonIndexed() : geo);
+    };
+    for (const c of chosen) {
+      const turf = new THREE.PlaneGeometry(3.64, 3.64);
+      turf.rotateX(-Math.PI * 0.5);
+      const uv = turf.attributes.uv;
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 0.91 + 0.045, uv.getY(i) * 0.91 + 0.045);
+      add(turfGeos, turf, c.x, c.y + 0.012, c.z);
+      // low curb (well under step height, so it never reads as a trip hazard)
+      for (const [w, d, ox, oz] of [[4, 0.18, 0, -1.91], [4, 0.18, 0, 1.91], [0.18, 3.64, -1.91, 0], [0.18, 3.64, 1.91, 0]]) {
+        const g = new THREE.BoxGeometry(w, 0.07, d);
+        world.textures.applyBoxUVs(g, w, 0.07, d, 2.8);
+        add(stoneGeos, g, c.x + ox, c.y + 0.035, c.z + oz);
+      }
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          add(bronzeGeos, new THREE.BoxGeometry(0.3, 0.09, 0.3), c.x + sx * 1.85, c.y + 0.045, c.z + sz * 1.85);
+          add(bronzeGeos, new THREE.BoxGeometry(0.5, 0.08, 0.07), c.x + sx * 1.7, c.y + 0.04, c.z + sz * 1.66);
+          add(bronzeGeos, new THREE.BoxGeometry(0.07, 0.08, 0.5), c.x + sx * 1.66, c.y + 0.04, c.z + sz * 1.7);
+        }
+      }
+    }
+    for (const [list, mat] of [[turfGeos, 'meadowTurf'], [stoneGeos, 'archStone'], [bronzeGeos, 'archBronze']]) {
+      const m = new THREE.Mesh(mergeGeometries(list, false), world.textures.get(mat));
+      m.receiveShadow = true;
+      m.userData.decorative = true;
+      m.userData.zoneId = zone.zoneId;
+      zone.group.add(m);
+    }
+
+    // Tufts and ferns
+    let seed = (zone.zoneIndex + 3) * 104729;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    const perCell = 36;
+    const grassInst = new THREE.InstancedMesh(this._createTallGrassClusterGeometry(), world.textures.get('grass'), chosen.length * perCell);
+    const fernInst = new THREE.InstancedMesh(this._createFernClusterGeometry(), world.textures.get('fern'), chosen.length * 2);
+    const dummy = new THREE.Object3D();
+    let gi = 0;
+    let fi = 0;
+    for (const c of chosen) {
+      for (let k = 0; k < perCell; k++) {
+        const gx = (k % 6) / 5;
+        const gz = Math.floor(k / 6) / 5;
+        dummy.position.set(c.x - 1.5 + gx * 3.0 + (rand() - 0.5) * 0.45, c.y + 0.01, c.z - 1.5 + gz * 3.0 + (rand() - 0.5) * 0.45);
+        dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+        const sc = 0.5 + rand() * 0.35;
+        dummy.scale.set(sc, sc * (0.8 + rand() * 0.5), sc);
+        dummy.updateMatrix();
+        grassInst.setMatrixAt(gi++, dummy.matrix);
+      }
+      for (let k = 0; k < 2; k++) {
+        dummy.position.set(c.x + (rand() - 0.5) * 2.4, c.y + 0.01, c.z + (rand() - 0.5) * 2.4);
+        dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+        dummy.scale.setScalar(0.55 + rand() * 0.2);
+        dummy.updateMatrix();
+        fernInst.setMatrixAt(fi++, dummy.matrix);
+      }
+    }
+    for (const inst of [grassInst, fernInst]) {
+      inst.instanceMatrix.needsUpdate = true;
+      inst.userData.decorative = true;
+      inst.userData.zoneId = zone.zoneId;
+      zone.group.add(inst);
+    }
   }
 
   static buildStageForest(zoneIndex, zone, world) {
@@ -513,6 +729,10 @@ export class ZoneBuilder {
       this._applyPanelUVs(geo, cx, cy, cz, opts.panelUV);
     } else if (tileScale) {
       world.textures.applyBoxUVs(geo, sx, sy, sz, tileScale);
+    }
+    if (style === 'acid') {
+      zone._hazardWaterBoxes = zone._hazardWaterBoxes || [];
+      zone._hazardWaterBoxes.push({ cx, cy, cz, sx, sy, sz });
     }
 
     const isOuterShell = Boolean(opts.isShell);
@@ -1315,6 +1535,20 @@ export class ZoneBuilder {
     if (floorStyle) {
       this.addBox(zone, world, ox, oy + floorY - 0.5, oz + midZ, w + wallT * 2, 1.0, d + wallT, floorStyle, { isShell: true });
       if (floorStyle === 'floor') this._addFloorMedallion(zone, world, ox, oy + floorY, oz + midZ);
+      if (floorStyle === 'floor' && !enclosedCavern) {
+        // Grass beds on the floor tile grid (tile centres at the floor centre + 4 m steps)
+        const cols = Math.floor((w * 0.5 - 2) / 4);
+        const rows = Math.floor((d * 0.5 - 2.3) / 4);
+        if (cols >= 1) {
+          zone._grassBedCandidates = zone._grassBedCandidates || [];
+          for (let r = -rows; r <= rows; r++) {
+            if ((r + rows) % 2 !== 0) continue;
+            for (const side of [-1, 1]) {
+              zone._grassBedCandidates.push({ x: ox + side * cols * 4, y: oy + floorY, z: oz + midZ + r * 4 });
+            }
+          }
+        }
+      }
     }
 
     const trimMat = world.textures.get('trimMetal');
