@@ -25,6 +25,7 @@ import { AssetManager } from './AssetManager.js';
 import { TextureFactory } from './TextureFactory.js';
 import { PhysicsWorld } from './PhysicsWorld.js';
 import { PlayerController } from '../player/PlayerController.js';
+import { SylvaSpirit } from '../entities/SylvaSpirit.js';
 import { WorldStreamer } from '../world/WorldStreamer.js';
 import { UIManager } from '../ui/UIManager.js';
 
@@ -197,6 +198,11 @@ export class GameEngine {
     if (typeof this.player.gun?.setEnvironment === 'function') {
       this.player.gun.setEnvironment(this.environment.getEnvironmentTexture());
     }
+
+    // SYLVA's ghost-wizard form floats in the viewmodel layer and appears while he speaks
+    this.sylva = new SylvaSpirit();
+    if (this.player.hand?.scene) this.player.hand.scene.add(this.sylva.group);
+    this.sylva.setReducedMotion(this.reducedMotion);
 
     const rawSaySylva = this.ui.saySylva.bind(this.ui);
     this.voice.setSubtitleHandler((text, dur) => rawSaySylva(text, dur));
@@ -647,6 +653,7 @@ export class GameEngine {
   setReducedMotion(enabled) {
     this.reducedMotion = Boolean(enabled);
     localStorage.setItem(STORAGE_KEYS.REDUCED_MOTION, this.reducedMotion ? '1' : '0');
+    this.sylva?.setReducedMotion(this.reducedMotion);
     if (this.reducedMotion) {
       this.postProcess.triggerChromaPulse(0, true);
     }
@@ -1087,6 +1094,17 @@ export class GameEngine {
     }
   }
 
+  /** SYLVA materialises while his line plays (or while his subtitle is up with voice off) */
+  _updateSylva(dt) {
+    if (!this.sylva) return;
+    const hand = this.player.hand;
+    if (hand?.camera) this.sylva.setAspect(hand.camera.aspect);
+    const voiceOn = Boolean(this.voice?.enabled && this.voice.volume > 0.01);
+    const speaking = Boolean(this.voice?.isSpeaking) || (!voiceOn && (this.ui?._oracleTimer || 0) > 0);
+    const amp = this.voice?.getAmplitude ? this.voice.getAmplitude() : 0;
+    this.sylva.update(dt, speaking, amp);
+  }
+
   _loop() {
     if (this._disposed) return;
     this._rafId = requestAnimationFrame(this._boundLoop);
@@ -1154,6 +1172,7 @@ export class GameEngine {
       aOpts.palmCharge = this.player.hand ? this.player.hand._channelBlend || 0 : 0;
       this.audio.update(simDt, aOpts);
       this.ui.update(rawDt, this.saveSystem.getActiveJourney().journeyTimeSec, this.world);
+      this._updateSylva(rawDt);
     } else if (this.state === GAME_STATE.MENU) {
       this._simElapsed += simDt;
       this.profiler.recordPhysics(0, 0);
