@@ -4,8 +4,9 @@ import { CUSTOM_MODEL_FRAME } from './RiftHand.js';
 
 /**
  * The Rift Warden: the player's own body, forged in the same language as the gauntlet.
- *  - Obsidian steel plate (cuirass, pauldrons, greaves, sabatons) over dark leather and a
- *    deep forest-black hooded cloak whose hem carries a band of glowing gold runes.
+ *  - A magician first: tall crooked wizard's hat with a rune band and ember star, a long
+ *    open-front robe, bell sleeves, a gold-trimmed mantle, and a staff crowned with a floating
+ *    rift crystal. Obsidian plate (breastplate, greaves, sabatons) shows beneath, like the gauntlet.
  *  - A gold arcane sigil on the breastplate around a rift-coloured core gem (palette aware).
  *  - Living magic: a floating rune band orbiting the waist, a rune halo behind the hood,
  *    gold motes spiralling around the body, ember eyes in the shadow of the hood.
@@ -172,6 +173,8 @@ export class RiftWardenKit {
       color: 0x0f1a15, roughness: 0.78, metalness: 0.05, side: THREE.DoubleSide,
       emissive: gold, emissiveMap: this.hemTex, emissiveIntensity: 1.4,
     }));
+    this.robe = mat(new THREE.MeshStandardMaterial({ color: 0x0f1a15, roughness: 0.8, metalness: 0.04, side: THREE.DoubleSide }));
+    this.staffWood = mat(new THREE.MeshStandardMaterial({ color: 0x1b1510, roughness: 0.62, metalness: 0.2 }));
     this.hoodVoid = mat(new THREE.MeshBasicMaterial({ color: 0x020304 }));
     this.ember = mat(new THREE.MeshBasicMaterial({ color: new THREE.Color(GOLD).multiplyScalar(2.6), toneMapped: false }));
     this.core = mat(new THREE.MeshBasicMaterial({ color: new THREE.Color(0x6effc0).multiplyScalar(1.6), toneMapped: false }));
@@ -299,10 +302,29 @@ export class RiftWardenAvatar {
     this.tabardFront.position.set(0, 1.0, -0.165);
     this._mesh(tabardGeo, K.cloak, this.tabardFront).rotation.y = Math.PI; // hem side faces out
     body.add(this.tabardFront);
-    this.tabardBack = new THREE.Group();
-    this.tabardBack.position.set(0, 1.0, 0.165);
-    this._mesh(tabardGeo, K.cloak, this.tabardBack);
-    body.add(this.tabardBack);
+
+    // Long open-front wizard's robe from the belt to the ankles (rune hem); the legs stride
+    // through the front slit, which is also what you see when you look down.
+    const slit = 0.62;
+    const robeGeo = this._geo(new THREE.CylinderGeometry(0.215, 0.5, 0.92, 28, 5, true, Math.PI + slit, Math.PI * 2 - slit * 2));
+    robeGeo.translate(0, -0.46, 0);
+    {
+      const p = robeGeo.attributes.position;
+      for (let i = 0; i < p.count; i++) {
+        const x = p.getX(i);
+        const z = p.getZ(i);
+        const a = Math.atan2(x, z);
+        const r = Math.hypot(x, z);
+        const fold = 1 + Math.sin(a * 11) * 0.04 * (-p.getY(i) / 0.92);
+        p.setX(i, Math.sin(a) * r * fold);
+        p.setZ(i, Math.cos(a) * r * fold * 0.86);
+      }
+      robeGeo.computeVertexNormals();
+    }
+    this.robePivot = new THREE.Group();
+    this.robePivot.position.set(0, 1.03, 0);
+    this._mesh(robeGeo, K.cloak, this.robePivot);
+    body.add(this.robePivot);
 
     // Tassets (hip plates)
     const tassetGeo = this._geo(new THREE.CylinderGeometry(0.215, 0.255, 0.16, 16, 1, true, Math.PI * 0.62, Math.PI * 0.76));
@@ -339,17 +361,15 @@ export class RiftWardenAvatar {
       const gorgetGeo = this._geo(new THREE.CylinderGeometry(0.1, 0.15, 0.09, 16));
       this._mesh(gorgetGeo, K.bronze, body, 0, 1.47, 0).scale.set(1, 1, 0.85);
 
-      // ---------- Pauldrons ----------
-      const pauldronGeo = this._geo(new THREE.SphereGeometry(0.12, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55));
-      const pauldronRimGeo = this._geo(new THREE.TorusGeometry(0.108, 0.011, 6, 22));
-      pauldronRimGeo.rotateX(Math.PI / 2);
-      for (const side of [-1, 1]) {
-        const p = this._mesh(pauldronGeo, K.obsidian, body, side * 0.25, 1.44, 0);
-        p.rotation.z = -side * 0.42;
-        p.scale.set(1.05, 0.9, 1.0);
-        const rim = this._mesh(pauldronRimGeo, K.bronze, p, 0, 0.012, 0);
-        rim.scale.set(1.0, 1.0, 1.0);
-      }
+      // ---------- Mantle: a short gold-trimmed capelet over the shoulders ----------
+      // Open at the front so the breastplate sigil shows; the rune hem glows along its edge
+      const mantleSlit = 0.5;
+      const mantleGeo = this._geo(new THREE.CylinderGeometry(0.14, 0.35, 0.24, 24, 2, true, Math.PI + mantleSlit, Math.PI * 2 - mantleSlit * 2));
+      const mantle = this._mesh(mantleGeo, K.cloak, body, 0, 1.4, 0.0);
+      mantle.scale.set(1, 1, 0.78);
+      const claspGeo = this._geo(new THREE.CircleGeometry(0.035, 20));
+      const clasp = this._mesh(claspGeo, K.breastSigil, body, 0, 1.47, -0.13);
+      clasp.rotation.set(-0.5, Math.PI, 0);
 
       // ---------- Arms ----------
       this.arms = [];
@@ -359,15 +379,19 @@ export class RiftWardenAvatar {
       foreGeo.translate(0, -0.13, 0);
       const vambraceBandGeo = this._geo(new THREE.CylinderGeometry(0.056, 0.054, 0.05, 14, 1, true));
       const fistGeo = this._geo(new THREE.BoxGeometry(0.075, 0.1, 0.085));
+      // Wide bell sleeve hanging from the elbow, rune hem at the cuff
+      const sleeveGeo = this._geo(new THREE.CylinderGeometry(0.065, 0.13, 0.27, 16, 1, true));
+      sleeveGeo.translate(0, -0.145, 0);
       for (const side of [-1, 1]) {
         const shoulder = new THREE.Group();
         shoulder.position.set(side * 0.27, 1.43, 0);
-        this._mesh(upperGeo, K.leather, shoulder);
+        this._mesh(upperGeo, K.robe, shoulder);
         const elbow = new THREE.Group();
         elbow.position.set(0, -0.3, 0);
         shoulder.add(elbow);
         this._mesh(foreGeo, K.obsidian, elbow);
         this._mesh(vambraceBandGeo, K.obsidianRunes, elbow, 0, -0.08, 0);
+        this._mesh(sleeveGeo, K.cloak, elbow);
         const wrist = new THREE.Group();
         wrist.position.set(0, -0.27, 0);
         elbow.add(wrist);
@@ -375,6 +399,34 @@ export class RiftWardenAvatar {
         body.add(shoulder);
         this.arms.push({ shoulder, elbow, wrist, fist, side });
       }
+
+      // ---------- Staff in the left hand: obsidian-wood shaft, gold rings, floating rift crystal ----------
+      const left = this.arms.find((a) => a.side < 0);
+      this.staff = new THREE.Group();
+      left.wrist.add(this.staff);
+      this.staff.position.set(0, -0.05, -0.02);
+      const shaftGeo = this._geo(new THREE.CylinderGeometry(0.017, 0.021, 1.72, 8));
+      this._mesh(shaftGeo, K.staffWood, this.staff, 0, 0.1, 0);
+      const ringGeo = this._geo(new THREE.CylinderGeometry(0.026, 0.026, 0.035, 12));
+      for (const y of [-0.7, 0.0, 0.62, 0.82]) this._mesh(ringGeo, K.bronze, this.staff, 0, y, 0);
+      const runeSleeveGeo = this._geo(new THREE.CylinderGeometry(0.024, 0.024, 0.16, 12, 1, true));
+      this._mesh(runeSleeveGeo, K.obsidianRunes, this.staff, 0, 0.72, 0);
+      // Gold claw cradling the crystal
+      const prongGeo = this._geo(new THREE.ConeGeometry(0.012, 0.16, 6));
+      prongGeo.translate(0, 0.08, 0);
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2;
+        const pr = this._mesh(prongGeo, K.bronze, this.staff, Math.cos(a) * 0.02, 0.96, Math.sin(a) * 0.02);
+        pr.rotation.set(Math.sin(a) * 0.45, 0, -Math.cos(a) * 0.45);
+      }
+      const crystalGeo = this._geo(new THREE.OctahedronGeometry(0.045, 0));
+      this.crystal = this._mesh(crystalGeo, K.core, this.staff, 0, 1.12, 0);
+      this.crystal.scale.set(0.8, 1.5, 0.8);
+      this.crystal.userData.animated = true;
+      const crystalRingGeo = this._geo(new THREE.CylinderGeometry(0.085, 0.085, 0.022, 32, 1, true));
+      this.crystalRing = this._mesh(crystalRingGeo, K.floatingBand, this.staff, 0, 1.12, 0);
+      this.crystalRing.userData.animated = true;
+      this._mergeStatic(this.staff);
 
       // ---------- Hood, ember eyes, rune halo ----------
       const hoodGeo = this._geo(new THREE.SphereGeometry(0.15, 18, 14));
@@ -384,8 +436,7 @@ export class RiftWardenAvatar {
         for (let i = 0; i < p.count; i++) {
           const y = p.getY(i);
           const z = p.getZ(i);
-          if (y > 0.05) p.setZ(i, z + (y - 0.05) * 0.55);
-          if (y > 0.11) p.setY(i, y + (y - 0.11) * 0.9);
+          if (y > 0.05) p.setZ(i, z + (y - 0.05) * 0.25);
         }
         hoodGeo.computeVertexNormals();
       }
@@ -407,9 +458,50 @@ export class RiftWardenAvatar {
         e.userData.animated = true;
         this.eyes.push(e);
       }
+      // ---------- Wizard hat: wide brim, tall crooked cone, rune band, ember star at the tip ----------
+      this.hat = new THREE.Group();
+      this.hat.position.set(0, 1.74, 0.015);
+      this.hat.rotation.x = 0.08;
+      const brimGeo = this._geo(new THREE.CylinderGeometry(0.29, 0.31, 0.014, 32));
+      {
+        // Brim droops slightly at the edge
+        const p = brimGeo.attributes.position;
+        for (let i = 0; i < p.count; i++) {
+          const r = Math.hypot(p.getX(i), p.getZ(i));
+          p.setY(i, p.getY(i) - Math.max(0, r - 0.17) * 0.22);
+        }
+        brimGeo.computeVertexNormals();
+      }
+      this._mesh(brimGeo, K.robe, this.hat);
+      const brimRimGeo = this._geo(new THREE.TorusGeometry(0.3, 0.007, 6, 40));
+      brimRimGeo.rotateX(Math.PI / 2);
+      this._mesh(brimRimGeo, K.bronze, this.hat, 0, -0.03, 0);
+      const coneH = 0.56;
+      const coneGeo = this._geo(new THREE.CylinderGeometry(0.004, 0.155, coneH, 20, 10, true));
+      coneGeo.translate(0, coneH / 2, 0);
+      {
+        // Crook the cone backward toward the tip, with a slight wobble
+        const p = coneGeo.attributes.position;
+        for (let i = 0; i < p.count; i++) {
+          const k = p.getY(i) / coneH;
+          p.setZ(i, p.getZ(i) + k * k * 0.24);
+          p.setX(i, p.getX(i) + Math.sin(k * 3.2) * 0.02 * k);
+          p.setY(i, p.getY(i) - k * k * 0.05);
+        }
+        coneGeo.computeVertexNormals();
+      }
+      this._mesh(coneGeo, K.robe, this.hat);
+      const hatBandGeo = this._geo(new THREE.CylinderGeometry(0.138, 0.153, 0.05, 28, 1, true));
+      this._mesh(hatBandGeo, K.obsidianRunes, this.hat, 0, 0.035, 0);
+      const starGeo = this._geo(new THREE.OctahedronGeometry(0.018, 0));
+      this.hatStar = this._mesh(starGeo, K.ember, this.hat, 0.006, coneH - 0.05 + 0.005, 0.24);
+      this.hatStar.userData.animated = true;
+      body.add(this.hat);
+      this._mergeStatic(this.hat);
+
       const haloGeo = this._geo(new THREE.CylinderGeometry(0.21, 0.21, 0.03, 48, 1, true));
       haloGeo.rotateX(Math.PI / 2);
-      this.halo = this._mesh(haloGeo, K.floatingBand, body, 0, 1.7, 0.13);
+      this.halo = this._mesh(haloGeo, K.floatingBand, body, 0, 1.66, 0.2);
       this.halo.userData.animated = true;
 
       // ---------- Cloak (back half of an open cone, hem of runes) ----------
@@ -602,7 +694,10 @@ export class RiftWardenAvatar {
     // Tabard + cloak trail behind the motion and ripple
     if (this.tabardFront) {
       this.tabardFront.rotation.x = -0.18 * w + Math.sin(ph * 2) * 0.05 * w + Math.sin(t * 1.3) * 0.02 + this._air * 0.3;
-      this.tabardBack.rotation.x = 0.25 * w + Math.sin(ph * 2 + 1) * 0.05 * w + Math.sin(t * 1.1) * 0.02 - this._air * 0.2;
+      this.robePivot.rotation.x = 0.1 * w + Math.sin(ph * 2 + 1) * 0.03 * w + Math.sin(t * 1.1) * 0.012 - this._air * 0.12;
+      this.robePivot.rotation.z = Math.sin(ph) * 0.03 * w;
+      const flare = 1 + this._air * 0.12 + w * 0.05;
+      this.robePivot.scale.set(flare, 1, flare);
     }
     if (this.cloakPivot) {
       this._cloakSwing += ((0.3 * w + this._air * 0.45) - this._cloakSwing) * Math.min(1, d * 3);
@@ -616,6 +711,15 @@ export class RiftWardenAvatar {
         const p = ph + (arm.side > 0 ? Math.PI : 0);
         const isRight = arm.side > 0;
         const hold = isRight ? this._hold : 0;
+        if (!isRight && this.staff) {
+          // Staff hand: forearm forward, staff planted upright and striding with the walk
+          arm.shoulder.rotation.x = -0.2 + Math.sin(p) * 0.18 * w - this._air * 0.3;
+          arm.shoulder.rotation.z = -0.16 + Math.sin(t * 1.55) * 0.01;
+          arm.elbow.rotation.x = -0.75;
+          this.staff.rotation.x = -(arm.shoulder.rotation.x + arm.elbow.rotation.x) + Math.sin(p) * 0.06 * w;
+          this.staff.rotation.z = -arm.shoulder.rotation.z;
+          continue;
+        }
         arm.shoulder.rotation.x = Math.sin(p) * 0.45 * w * (1 - hold) - hold * 1.25 + this._air * -0.4;
         arm.shoulder.rotation.z = arm.side * (0.12 + this._air * 0.35 + Math.sin(t * 1.55) * 0.015);
         arm.elbow.rotation.x = -0.2 - Math.max(0, Math.sin(p)) * 0.35 * w - hold * 0.5;
@@ -628,9 +732,21 @@ export class RiftWardenAvatar {
       this.waistBand.rotation.x = 0.16 + Math.sin(t * 0.8) * 0.06;
       this.waistBand.position.y = 1.02 + Math.sin(t * 1.3) * 0.012;
     }
+    if (this.crystal) {
+      this.crystal.rotation.y += d * 1.3;
+      this.crystal.position.y = 1.12 + Math.sin(t * 2.0) * 0.015;
+      this.crystalRing.rotation.set(0.5 + Math.sin(t * 0.9) * 0.15, t * 1.8, 0.3);
+      this.crystalRing.position.y = this.crystal.position.y;
+    }
+    if (this.hat) {
+      this.hat.rotation.z = Math.sin(t * 1.2) * 0.02 + Math.sin(ph) * 0.03 * w;
+      this.hat.rotation.x = 0.08 + this._walk * 0.06 + this._air * 0.1;
+      this.hatStar.rotation.y += d * 2.0;
+      this.hatStar.scale.setScalar(0.9 + 0.3 * (0.5 + 0.5 * Math.sin(t * 3.1)));
+    }
     if (this.halo) {
       this.halo.rotation.z += d * 0.5;
-      this.halo.position.y = 1.7 + Math.sin(t * 1.1) * 0.01;
+      this.halo.position.y = 1.66 + Math.sin(t * 1.1) * 0.01;
     }
     const pulse = 0.5 + 0.5 * Math.sin(t * 2.1);
     this.kit.breastSigil.emissiveIntensity = 1.6 + pulse * 0.9;
