@@ -334,6 +334,7 @@ export class PlayerController {
 
     if (hits.length === 0) {
       world.audio.play('rift_fail');
+      if (typeof this.hand.triggerFizzle === 'function') this.hand.triggerFizzle();
       return false;
     }
 
@@ -343,6 +344,7 @@ export class PlayerController {
 
     if (!isRiftable) {
       world.audio.play('rift_fail');
+      if (typeof this.hand.triggerFizzle === 'function') this.hand.triggerFizzle();
       world.spawnBurst(hit.point, 0xd8e2d4, 6);
       return false;
     }
@@ -355,6 +357,7 @@ export class PlayerController {
     }
 
     world.audio.play('rift_fail');
+    if (typeof this.hand.triggerFizzle === 'function') this.hand.triggerFizzle();
     return false;
   }
 

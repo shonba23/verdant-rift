@@ -18,11 +18,89 @@ export const CUSTOM_MODEL_FRAME = {
   palm: [-0.2829 + 0.4567 * 0.42 - 0.2244 * 0.16, -0.5238 + 0.1118 * 0.42 - 0.9455 * 0.16, -0.1578 + 0.8826 * 0.42 + 0.2359 * 0.16],
   scale: 0.175,
   mount: [0.0, -0.006, 0.068],
-  idlePos: [0.28, -0.17, -0.62],
-  idleRot: [0.92, -0.30, 0.62],
-  channelPos: [0.21, -0.12, -0.60],
-  channelRot: [1.12, -0.38, 0.46],
+  // Relaxed "ready" hand low in the right corner, fingers reaching forward-left, forearm leaving
+  // the frame (the old upright pose read like a frozen wave).
+  idlePos: [0.30, -0.25, -0.62],
+  idleRot: [0.55, -0.15, 1.15],
+  channelPos: [0.22, -0.15, -0.58],
+  channelRot: [0.85, -0.35, 0.90],
 };
+
+/**
+ * Signature hand moves, one per action. Keyframes: [t (0..1), px, py, pz, rx, ry, rz] as
+ * offsets from the current pose (metres in the viewmodel camera, radians on the YXZ rig).
+ * Segments are eased with smoothstep, so each move winds up, strikes and settles back to 0.
+ */
+const K0 = [0, 0, 0, 0, 0, 0, 0];
+const K1 = [1, 0, 0, 0, 0, 0, 0];
+export const HAND_MOVES = {
+  // Emerald rift: wind back, then a straight palm-out thrust that corkscrews clockwise
+  castPrimary: { dur: 0.46, flash: 0, keys: [K0,
+    [0.16, 0.01, -0.01, 0.05, -0.22, 0.05, 0.10],
+    [0.36, -0.03, 0.03, -0.11, 0.55, -0.10, -0.55],
+    [0.62, -0.02, 0.02, -0.07, 0.40, -0.06, -0.70], K1] },
+  // Solar rift: cock to the right, then a whip-crack backhand sweep across to the left
+  castSecondary: { dur: 0.5, flash: 0, keys: [K0,
+    [0.18, 0.06, 0.01, 0.02, -0.05, -0.35, -0.45],
+    [0.40, -0.09, 0.03, -0.06, 0.25, 0.55, 0.55],
+    [0.66, -0.05, 0.01, -0.03, 0.15, 0.30, 0.35], K1] },
+  // Failed cast: the gauntlet sputters, fingers sag, a shake it out
+  fizzle: { dur: 0.62, shake: 1, keys: [K0,
+    [0.2, 0.0, -0.035, 0.02, -0.35, 0.0, 0.12],
+    [0.55, 0.0, -0.03, 0.015, -0.28, 0.0, 0.08], K1] },
+  // Grab: lunge out, clamp, haul the relic in toward the chest
+  grab: { dur: 0.48, flash: 0.35, keys: [K0,
+    [0.28, -0.04, 0.04, -0.13, 0.45, -0.05, -0.15],
+    [0.48, -0.04, 0.03, -0.12, 0.10, 0.10, -0.45],
+    [0.78, -0.05, 0.0, 0.04, -0.15, 0.15, -0.30], K1] },
+  // Release: palm-push forward and spread, letting go
+  release: { dur: 0.44, keys: [K0,
+    [0.3, -0.02, 0.03, -0.1, 0.7, 0.0, 0.15],
+    [0.6, 0.0, 0.01, -0.04, 0.35, 0.0, 0.1], K1] },
+  // Jump: the hand sweeps up and back like it is pulling the body into the air
+  jump: { dur: 0.5, keys: [K0,
+    [0.25, 0.0, 0.06, 0.03, -0.35, 0.0, 0.2],
+    [0.6, 0.0, 0.035, 0.0, -0.15, 0.0, 0.1], K1] },
+  // Landing: slams down, braces, bounces back
+  land: { dur: 0.42, keys: [K0,
+    [0.18, 0.02, -0.075, -0.01, -0.4, 0.0, 0.22],
+    [0.5, 0.0, 0.015, 0.0, 0.1, 0.0, -0.05], K1] },
+  // Interact: a crisp two-beat tap, like touching a rune into place
+  interact: { dur: 0.42, flash: 0.3, keys: [K0,
+    [0.18, -0.01, 0.01, -0.07, 0.3, 0.0, 0.0],
+    [0.34, 0.0, 0.0, -0.01, 0.05, 0.0, 0.0],
+    [0.52, -0.01, 0.01, -0.06, 0.25, 0.0, 0.0], K1] },
+  // Prism step: a key-turn of the wrist (sign = direction)
+  prismStep: { dur: 0.34, signed: true, keys: [K0,
+    [0.4, 0.0, 0.01, -0.02, 0.1, 0.2, 0.7],
+    [0.7, 0.0, 0.005, -0.01, 0.05, 0.1, 0.35], K1] },
+  // Rift travel: draw the hand in to the heart, then fling it open as space folds
+  transit: { dur: 0.7, flash: 0.6, keys: [K0,
+    [0.3, -0.13, 0.03, 0.07, -0.2, 0.3, -0.7],
+    [0.55, 0.05, 0.03, -0.06, 0.6, -0.25, 0.45], K1] },
+  // Hurt: flinch back and away, shaking
+  damage: { dur: 0.5, shake: 0.7, keys: [K0,
+    [0.15, 0.05, -0.03, 0.07, -0.4, -0.2, -0.35],
+    [0.5, 0.02, -0.01, 0.03, -0.15, -0.08, -0.15], K1] },
+  // Stalker Bloom blast: knocked wide out of frame, slow recovery
+  bloomStrike: { dur: 0.85, shake: 1, keys: [K0,
+    [0.12, 0.14, -0.1, 0.06, -0.5, -0.45, -0.9],
+    [0.45, 0.08, -0.06, 0.03, -0.3, -0.25, -0.5], K1] },
+  // Idle fidgets (played after a few seconds of standing still)
+  idleInspect: { dur: 2.2, keys: [K0,
+    [0.3, -0.06, 0.04, 0.03, 0.2, -0.55, -1.0],
+    [0.7, -0.06, 0.045, 0.03, 0.25, -0.65, -1.1], K1] },
+  idleFlex: { dur: 1.1, keys: [K0,
+    [0.25, 0.0, 0.0, 0.0, 0.1, 0.0, 0.4],
+    [0.5, 0.0, 0.0, 0.0, -0.05, 0.0, -0.35],
+    [0.75, 0.0, 0.0, 0.0, 0.05, 0.0, 0.2], K1] },
+  idleSpark: { dur: 0.9, flash: 0.45, keys: [K0,
+    [0.25, 0.0, -0.01, 0.02, -0.2, 0.0, 0.0],
+    [0.42, 0.0, 0.04, -0.03, 0.45, 0.0, -0.15], K1] },
+};
+const IDLE_FIDGETS = ['idleInspect', 'idleFlex', 'idleSpark'];
+
+function smooth01(x) { return x * x * (3 - 2 * x); }
 
 function makeCanvas(w, h = w) {
   const c = document.createElement('canvas');
@@ -104,6 +182,13 @@ export class RiftHand {
     this._aetherBlend = 0;
     this._stillTime = 0;
     this._idleFlare = 0;
+    // Active signature moves (small fixed pool, no per-frame allocation)
+    this._moves = [];
+    this._moveOut = [0, 0, 0, 0, 0, 0];
+    this._moveShake = 0;
+    this._nextFidget = 4.0;
+    this._fidgetIndex = 0;
+    this.lastMove = null;
     this._isHolding = false;
     this._isChanneling = false;
     this._aimValid = false;
@@ -950,10 +1035,53 @@ export class RiftHand {
     this._aimValid = Boolean(isValid);
   }
 
+  /** Starts a signature move; a repeat of the same move restarts it. */
+  playMove(name, sign = 1, power = 1) {
+    const def = HAND_MOVES[name];
+    if (!def) return;
+    this.lastMove = name;
+    let slot = this._moves.find((m) => m.name === name);
+    if (!slot) {
+      if (this._moves.length >= 4) this._moves.shift();
+      slot = { name, def, t: 0, sign: 1, power: 1 };
+      this._moves.push(slot);
+    }
+    slot.t = 0;
+    slot.sign = sign >= 0 ? 1 : -1;
+    slot.power = power;
+    if (def.flash) this._castFlash = Math.max(this._castFlash, def.flash);
+    // Any real action resets the idle fidget clock
+    if (!name.startsWith('idle')) { this._stillTime = 0; this._nextFidget = 4.0; }
+  }
+
+  _sampleMoves(dt) {
+    const out = this._moveOut;
+    out.fill(0);
+    this._moveShake = 0;
+    for (let i = this._moves.length - 1; i >= 0; i--) {
+      const m = this._moves[i];
+      m.t += dt / m.def.dur;
+      if (m.t >= 1) { this._moves.splice(i, 1); continue; }
+      const keys = m.def.keys;
+      let k = 1;
+      while (k < keys.length - 1 && keys[k][0] < m.t) k++;
+      const a = keys[k - 1];
+      const b = keys[k];
+      const f = smooth01(Math.min(1, Math.max(0, (m.t - a[0]) / Math.max(1e-4, b[0] - a[0]))));
+      const g = m.power * (m.def.signed ? m.sign : 1);
+      for (let j = 0; j < 6; j++) out[j] += (a[j + 1] + (b[j + 1] - a[j + 1]) * f) * (j >= 3 && m.def.signed ? g : m.power);
+      if (m.def.shake) this._moveShake = Math.max(this._moveShake, m.def.shake * (1 - m.t) * m.power);
+    }
+  }
+
+  static _isSecondary(colorKey) {
+    return colorKey === 'secondary' || colorKey === 'yellow' || colorKey === 'orange' || colorKey === 'B' || colorKey === 'solar';
+  }
+
   triggerCast(colorKey = 'primary') {
-    this._recoil = 1.0;
     this._castFlash = 1.0;
     this._resolveAccent(colorKey);
+    this.playMove(RiftHand._isSecondary(colorKey) ? 'castSecondary' : 'castPrimary');
   }
 
   triggerFire(colorKey) {
@@ -966,21 +1094,23 @@ export class RiftHand {
 
   triggerFizzle() {
     this._fizzleShake = 1.0;
+    this.playMove('fizzle');
   }
 
   triggerGrab() {
     this._isHolding = true;
     this._interactPulse = 0.85;
-    this._recoil = Math.max(this._recoil, 0.30);
+    this.playMove('grab');
   }
 
   triggerRelease() {
     this._isHolding = false;
-    this._recoil = Math.max(this._recoil, 0.25);
+    this.playMove('release');
   }
 
   triggerJump() {
     this._jumpKick = 1.0;
+    this.playMove('jump');
   }
 
   /** Footfall: tiny downward jolt, nudged toward the planted foot. */
@@ -992,35 +1122,41 @@ export class RiftHand {
   triggerLand(impact = 0.7) {
     const clamped = Math.max(0.2, Math.min(1.5, Number(impact) || 0.7));
     this._landDip = Math.max(this._landDip, clamped);
+    this.playMove('land', 1, 0.55 + clamped * 0.3);
   }
 
   triggerInteractPulse() {
     this._interactPulse = 1.0;
     this._castFlash = Math.max(this._castFlash, 0.45);
+    this.playMove('interact');
   }
 
   triggerPrismRotate(totalRotDelta = 0, isDiscreteStep = false) {
     const d = Number(totalRotDelta) || 0;
     const step = isDiscreteStep ? (d >= 0 ? 0.38 : -0.38) : Math.max(-0.45, Math.min(0.45, d * 1.2));
     this._prismTwist = Math.max(-0.5, Math.min(0.5, this._prismTwist + step));
-    if (isDiscreteStep) this._interactPulse = Math.max(this._interactPulse, 0.35);
+    if (isDiscreteStep) {
+      this._interactPulse = Math.max(this._interactPulse, 0.35);
+      this.playMove('prismStep', d >= 0 ? 1 : -1);
+    }
   }
 
   triggerTransit(colorKey = 'primary') {
     this._resolveAccent(colorKey);
     this._transitPulse = 1.0;
     this._castFlash = Math.max(this._castFlash, 0.85);
+    this.playMove('transit');
   }
 
   triggerDamage() {
     this._damageKick = 1.0;
-    this._fizzleShake = Math.max(this._fizzleShake, 0.85);
+    this.playMove('damage');
   }
 
   triggerBloomStrike() {
     this._bloomKick = 1.0;
     this._damageKick = Math.max(this._damageKick, 0.72);
-    this._fizzleShake = 1.0;
+    this.playMove('bloomStrike');
   }
 
   update(dt, arg1 = 0, arg2 = true, arg3 = false, arg4 = null, arg5 = null) {
@@ -1116,29 +1252,38 @@ export class RiftHand {
 
     // After a few seconds of stillness the gauntlet "breathes" a flare of gold every ~6 s
     this._stillTime = this._bobBlend < 0.05 && !this._isHolding ? this._stillTime + safeDt : 0;
-    const flareCycle = this._stillTime > 3.0 ? ((this._stillTime - 3.0) % 6.0) / 6.0 : 1;
-    this._idleFlare = flareCycle < 0.25 ? Math.sin((flareCycle / 0.25) * Math.PI) : 0;
+    if (this._stillTime === 0) this._nextFidget = Math.min(this._nextFidget, 4.0);
+    if (this._stillTime > this._nextFidget && this._moves.length === 0) {
+      // Cycle the fidgets so standing still never repeats the same move twice in a row
+      this.playMove(IDLE_FIDGETS[this._fidgetIndex % IDLE_FIDGETS.length]);
+      this._fidgetIndex++;
+      this._nextFidget = this._stillTime + 5.5 + (this._fidgetIndex % 3) * 1.5;
+    }
+    const fidget = this._moves.find((m) => m.name === 'idleSpark' || m.name === 'idleInspect');
+    this._idleFlare = fidget ? Math.sin(Math.min(1, fidget.t) * Math.PI) : 0;
+    this._sampleMoves(safeDt);
 
     const ms = motionScale;
     const liveX = (this._swayX - this._strafeLean * 0.012 + this._stepSide * this._stepJolt * 0.003) * ms;
     const liveY = (this._swayY - this._stepJolt * 0.007 + this._fallLift - this._pushBack * 0.006
       + Math.sin(this._elapsed * 2.1) * 0.010 * this._aetherBlend) * ms;
     const liveZ = this._pushBack * 0.014 * ms;
-    const fizzleX = this._fizzleShake > 0 ? Math.sin(this._elapsed * 58.0) * 0.015 * this._fizzleShake * motionScale : 0;
-    const jumpY = Math.sin(this._jumpKick * Math.PI) * 0.022 * motionScale;
-    const landY = -Math.sin(Math.min(1, this._landDip) * Math.PI) * 0.032 * Math.min(1.3, this._landDip) * motionScale;
+    const shakeAmt = Math.max(this._moveShake, this._fizzleShake * 0.6);
+    const fizzleX = shakeAmt > 0.01 ? Math.sin(this._elapsed * 58.0) * 0.012 * shakeAmt * motionScale : 0;
+    const fizzleR = shakeAmt > 0.01 ? Math.sin(this._elapsed * 47.0 + 1.3) * 0.06 * shakeAmt * motionScale : 0;
     const hitJolt = Math.max(this._damageKick, this._bloomKick);
+    const mv = this._moveOut;
 
     this.rig.position.lerpVectors(this._idlePos, this._channelPos, cSmooth);
-    this.rig.position.x += bobX + fizzleX + hitJolt * 0.02 * motionScale + liveX;
-    this.rig.position.y += breatheY - bobY + jumpY + landY + this._recoil * 0.014 - hitJolt * 0.024 * motionScale + liveY;
-    this.rig.position.z += this._recoil * 0.048 - this._interactPulse * 0.020 * motionScale + hitJolt * 0.032 * motionScale + liveZ;
+    this.rig.position.x += bobX + fizzleX + liveX + mv[0] * motionScale;
+    this.rig.position.y += breatheY - bobY + liveY + mv[1] * motionScale;
+    this.rig.position.z += liveZ + mv[2] * motionScale;
 
     this.rig.rotation.set(
-      this._idleRot.x + (this._channelRot.x - this._idleRot.x) * cSmooth + this._recoil * 0.12 - hitJolt * 0.16 * motionScale
+      this._idleRot.x + (this._channelRot.x - this._idleRot.x) * cSmooth + mv[3] * motionScale
         + breatheRot - this._swayY * 1.4 * ms + this._fallLift * 1.6 * ms,
-      this._idleRot.y + (this._channelRot.y - this._idleRot.y) * cSmooth + this._swayX * 2.2 * ms,
-      this._idleRot.z + (this._channelRot.z - this._idleRot.z) * cSmooth - bobX * 1.2 + this._prismTwist * motionScale - hitJolt * 0.20 * motionScale
+      this._idleRot.y + (this._channelRot.y - this._idleRot.y) * cSmooth + this._swayX * 2.2 * ms + mv[4] * motionScale,
+      this._idleRot.z + (this._channelRot.z - this._idleRot.z) * cSmooth - bobX * 1.2 + this._prismTwist * motionScale + mv[5] * motionScale + fizzleR
         + (this._strafeLean * 0.07 + this._swayX * 1.1 + Math.sin(this._elapsed * 1.6) * 0.05 * this._aetherBlend) * ms,
       'YXZ'
     );
