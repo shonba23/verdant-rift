@@ -38,9 +38,10 @@ export const PHYSICS = Object.freeze({
 export const QUALITY_PRESETS = Object.freeze({
   high: { maxDpr: 1.5, shadows: true, particleScale: 1.0, riftLights: true, portalRes: 768, bloom: false },
   medium: { maxDpr: 1.2, shadows: true, particleScale: 0.65, riftLights: true, portalRes: 512, bloom: true },
-  // The shipped preset (shon, 13 Dec): no shadows and no post-process so it runs light, levelled up
+  // The shipped preset (shon, 13 Dec): cheap shadows and no post-process so it runs light, levelled up
   // with rift lights, sharper pixels, more particles and 512 px rifts.
-  performance: { maxDpr: 1.25, shadows: false, particleScale: 0.6, riftLights: true, portalRes: 512, bloom: false },
+  // Cheap shadows: sun only, 1024 px map, hard-edged PCF, map refreshed every 2nd frame.
+  performance: { maxDpr: 1.25, shadows: true, shadowMapSize: 1024, shadowSoft: false, shadowEvery: 2, particleScale: 0.6, riftLights: true, portalRes: 512, bloom: false },
 });
 
 export const PORTAL_RESOLUTIONS = Object.freeze([256, 512, 768]);
