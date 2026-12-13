@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Entity } from './Entity.js';
 import { PHYSICS, COLORS, getActivePalette } from '../core/Constants.js';
 
@@ -100,17 +101,180 @@ export class StalkerBloom extends Entity {
 
   static _getSharedGeos() {
     if (!StalkerBloom._sharedGeos) {
-      const base = new THREE.CylinderGeometry(0.44, 0.54, 0.22, 8);
-      const stem = new THREE.CylinderGeometry(0.12, 0.2, 0.78, 8);
-      const calyx = new THREE.CylinderGeometry(0.38, 0.16, 0.3, 6);
-      const petal = new THREE.ConeGeometry(0.2, 0.62, 5);
-      petal.scale(1.0, 1.0, 0.38);
+      // --- Root base: flared trunk foot + sprawling gnarled roots (one merged mesh) ---
+      const rootParts = [];
+      const foot = new THREE.CylinderGeometry(0.07, 0.13, 0.24, 10);
+      foot.translate(0, 0.12, 0);
+      rootParts.push(foot);
+      const ROOTS = 9;
+      for (let i = 0; i < ROOTS; i++) {
+        const a = (i / ROOTS) * Math.PI * 2 + Math.sin(i * 2.3) * 0.22;
+        const reach = 0.42 + ((i * 37) % 11) / 11 * 0.2;
+        const ca = Math.cos(a);
+        const sa = Math.sin(a);
+        const bend = Math.sin(i * 1.7) * 0.12;
+        const curve = new THREE.CatmullRomCurve3([
+          new THREE.Vector3(ca * 0.05, 0.16, sa * 0.05),
+          new THREE.Vector3(ca * 0.17 - sa * bend * 0.3, 0.12, sa * 0.17 + ca * bend * 0.3),
+          new THREE.Vector3(ca * reach * 0.6 - sa * bend, 0.06, sa * reach * 0.6 + ca * bend),
+          new THREE.Vector3(ca * reach - sa * bend * 1.4, 0.008, sa * reach + ca * bend * 1.4),
+        ]);
+        const tube = new THREE.TubeGeometry(curve, 8, 0.03, 6, false);
+        // taper roots toward their tips
+        const pos = tube.attributes.position;
+        const segs = 9;
+        const ringSize = 7;
+        for (let s = 0; s < segs; s++) {
+          const t = s / (segs - 1);
+          const c = curve.getPointAt(t);
+          const k = 1.5 - t * 1.25;
+          for (let r = 0; r < ringSize; r++) {
+            const idx = s * ringSize + r;
+            pos.setXYZ(
+              idx,
+              c.x + (pos.getX(idx) - c.x) * k,
+              c.y + (pos.getY(idx) - c.y) * k,
+              c.z + (pos.getZ(idx) - c.z) * k
+            );
+          }
+        }
+        tube.deleteAttribute('uv');
+        rootParts.push(tube.toNonIndexed());
+      }
+      const rootsMerged = mergeGeometries(rootParts.map((g) => {
+        const ng = g.index ? g.toNonIndexed() : g;
+        if (ng.attributes.uv) ng.deleteAttribute('uv');
+        return ng;
+      }));
+      rootsMerged.computeVertexNormals();
+
+      // --- Curved S-stem rising into the head node ---
+      const stemCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, 0.2, 0),
+        new THREE.Vector3(0.07, 0.38, 0.02),
+        new THREE.Vector3(-0.05, 0.6, -0.04),
+        new THREE.Vector3(-0.05, 0.78, -0.02),
+        new THREE.Vector3(0, 0.88, 0),
+      ]);
+      const stem = new THREE.TubeGeometry(stemCurve, 24, 0.048, 7, false);
+      {
+        const pos = stem.attributes.position;
+        const ringSize = 8;
+        for (let s = 0; s <= 24; s++) {
+          const t = s / 24;
+          const c = stemCurve.getPointAt(t);
+          const k = 1.25 - t * 0.45;
+          for (let r = 0; r < ringSize; r++) {
+            const idx = s * ringSize + r;
+            pos.setXYZ(
+              idx,
+              c.x + (pos.getX(idx) - c.x) * k,
+              c.y + (pos.getY(idx) - c.y) * k,
+              c.z + (pos.getZ(idx) - c.z) * k
+            );
+          }
+        }
+        stem.computeVertexNormals();
+      }
+
+      // --- Thorns along the stem (merged) ---
+      const thornParts = [];
+      const up = new THREE.Vector3(0, 1, 0);
+      const tan = new THREE.Vector3();
+      const side = new THREE.Vector3();
+      const q = new THREE.Quaternion();
+      for (let i = 0; i < 9; i++) {
+        const t = 0.08 + (i / 9) * 0.84;
+        const p = stemCurve.getPointAt(t);
+        stemCurve.getTangentAt(t, tan);
+        const ang = i * 2.4;
+        side.set(Math.cos(ang), 0, Math.sin(ang)).addScaledVector(tan, -tan.dot(side)).normalize();
+        side.addScaledVector(tan, 0.45).normalize();
+        const thorn = new THREE.ConeGeometry(0.014, 0.075, 4);
+        thorn.translate(0, 0.0375, 0);
+        q.setFromUnitVectors(up, side);
+        thorn.applyQuaternion(q);
+        thorn.translate(p.x + side.x * 0.03, p.y + side.y * 0.03, p.z + side.z * 0.03);
+        thornParts.push(thorn);
+      }
+      const thorns = mergeGeometries(thornParts.map((g) => g.toNonIndexed()));
+
+      // --- Pointed serrated-looking leaves on short stalks (merged) ---
+      const leafShape = new THREE.Shape();
+      leafShape.moveTo(0, 0);
+      leafShape.quadraticCurveTo(0.06, 0.05, 0.03, 0.15);
+      leafShape.lineTo(0, 0.2);
+      leafShape.lineTo(-0.03, 0.15);
+      leafShape.quadraticCurveTo(-0.06, 0.05, 0, 0);
+      const leafParts = [];
+      const leafSpots = [
+        [0.22, 0.6, 0.9], [0.4, 2.6, 0.8], [0.55, 4.4, 0.95], [0.72, 1.4, 0.7], [0.12, 5.6, 0.75],
+      ];
+      for (const [t, yawA, s] of leafSpots) {
+        const leaf = new THREE.ShapeGeometry(leafShape, 3);
+        // cup the leaf slightly along its midrib
+        const lp = leaf.attributes.position;
+        for (let v = 0; v < lp.count; v++) {
+          const x = lp.getX(v);
+          const y = lp.getY(v);
+          lp.setZ(v, x * x * 6.0 - y * 0.25);
+        }
+        leaf.scale(s * 1.45, s * 1.45, s * 1.45);
+        leaf.rotateX(-1.05);
+        leaf.rotateY(yawA);
+        const p = stemCurve.getPointAt(t);
+        leaf.translate(p.x, p.y, p.z);
+        leaf.deleteAttribute('uv');
+        leafParts.push(leaf.index ? leaf.toNonIndexed() : leaf);
+      }
+      const leaves = mergeGeometries(leafParts);
+      leaves.computeVertexNormals();
+
+      // --- Head: spiky green seed pod cradling the eye core ---
+      const pod = new THREE.SphereGeometry(0.15, 12, 9);
+      pod.scale(1.0, 1.0, 0.82);
+      const podSpikeParts = [];
+      const fwd = new THREE.Vector3();
+      for (let i = 0; i < 10; i++) {
+        const a = (i / 10) * Math.PI * 2 + 0.3;
+        fwd.set(Math.cos(a), Math.sin(a), 0.25).normalize();
+        const spike = new THREE.ConeGeometry(0.022, 0.09, 4);
+        spike.translate(0, 0.045, 0);
+        q.setFromUnitVectors(up, fwd);
+        spike.applyQuaternion(q);
+        spike.translate(fwd.x * 0.135, fwd.y * 0.135, 0.03);
+        podSpikeParts.push(spike.toNonIndexed());
+      }
+      const podSpikes = mergeGeometries(podSpikeParts);
+      const lid = new THREE.TorusGeometry(0.112, 0.03, 6, 18);
+
+      // --- Six broad pointed petals (cupped ellipsoid tapering to a tip) ---
+      const petal = new THREE.SphereGeometry(0.5, 12, 10);
+      {
+        const pp = petal.attributes.position;
+        for (let v = 0; v < pp.count; v++) {
+          const x = pp.getX(v);
+          const y = pp.getY(v);
+          const z = pp.getZ(v);
+          const ty = y + 0.5; // 0..1 base->tip
+          const taper = ty > 0.55 ? 1 - (ty - 0.55) / 0.45 * 0.92 : 1;
+          pp.setXYZ(v, x * 0.3 * taper, y * 0.48, z * 0.06 + ty * ty * 0.07 - Math.abs(x) * 0.07);
+        }
+        petal.computeVertexNormals();
+      }
       const loosePetal = new THREE.ConeGeometry(0.15, 0.44, 4);
       loosePetal.scale(1.0, 1.0, 0.26);
-      const eye = new THREE.SphereGeometry(0.19, 12, 10);
+      const eye = new THREE.SphereGeometry(0.105, 16, 12);
+      const pupil = new THREE.SphereGeometry(0.036, 10, 8);
+      pupil.scale(1, 1, 0.45);
       const beam = new THREE.CylinderGeometry(0.022, 0.022, 1.0, 6);
       const ring = new THREE.RingGeometry(0.22, 0.36, 28);
-      StalkerBloom._sharedGeos = { base, stem, calyx, petal, loosePetal, eye, beam, ring };
+      // Low mossy soil mound the roots grip
+      const base = new THREE.CylinderGeometry(0.2, 0.3, 0.05, 10);
+      StalkerBloom._sharedGeos = {
+        base, roots: rootsMerged, stem, thorns, leaves, pod, podSpikes, lid,
+        petal, loosePetal, eye, pupil, beam, ring,
+      };
     }
     return StalkerBloom._sharedGeos;
   }
@@ -193,6 +357,7 @@ export class StalkerBloom extends Entity {
     this._petalAliveCol = new THREE.Color(0x6b243b);
     this._innerAliveCol = new THREE.Color(0xa13652);
     this._stemAliveCol = new THREE.Color(0x2f5a30);
+    this._leafAliveCol = new THREE.Color(0x3f6b2c);
     this._wiltPetalCol = new THREE.Color(0x2b2520);
     this._wiltStemCol = new THREE.Color(0x24281e);
     this._scorchEmissiveCol = new THREE.Color(0xff5a1f);
@@ -210,7 +375,7 @@ export class StalkerBloom extends Entity {
     const geos = StalkerBloom._getSharedGeos();
 
     const rootMat = new THREE.MeshStandardMaterial({
-      color: 0x263827,
+      color: 0x34452a,
       roughness: 0.76,
       metalness: 0.14,
     });
@@ -241,6 +406,23 @@ export class StalkerBloom extends Entity {
       metalness: 0.2,
     });
 
+    this.thornMat = new THREE.MeshStandardMaterial({
+      color: 0x3a2a1c,
+      roughness: 0.6,
+      metalness: 0.05,
+    });
+    this.leafMat = new THREE.MeshStandardMaterial({
+      color: 0x3f6b2c,
+      roughness: 0.62,
+      metalness: 0.04,
+      side: THREE.DoubleSide,
+    });
+    this.pupilMat = new THREE.MeshStandardMaterial({
+      color: 0x14090a,
+      roughness: 0.2,
+      metalness: 0.0,
+    });
+
     this.knockbackPivot = new THREE.Group();
     this.mesh.add(this.knockbackPivot);
 
@@ -250,26 +432,34 @@ export class StalkerBloom extends Entity {
     this.proceduralPivot = new THREE.Group();
     this.tiltGroup.add(this.proceduralPivot);
 
-    const base = new THREE.Mesh(geos.base, rootMat);
-    base.position.y = 0.11;
-    base.castShadow = true;
-    base.receiveShadow = true;
-    this.proceduralPivot.add(base);
+    const roots = new THREE.Mesh(geos.roots, rootMat);
+    roots.castShadow = true;
+    roots.receiveShadow = true;
+    this.proceduralPivot.add(roots);
 
     this.stemMesh = new THREE.Mesh(geos.stem, this.stemMat);
-    this.stemMesh.position.y = 0.52;
     this.stemMesh.castShadow = true;
     this.proceduralPivot.add(this.stemMesh);
+
+    const thorns = new THREE.Mesh(geos.thorns, this.thornMat);
+    thorns.castShadow = true;
+    this.proceduralPivot.add(thorns);
+
+    const leaves = new THREE.Mesh(geos.leaves, this.leafMat);
+    leaves.castShadow = true;
+    this.proceduralPivot.add(leaves);
 
     this.headPivot = new THREE.Group();
     this.headPivot.position.y = 0.98;
     this.headPivot.rotation.y = this.baseYaw;
     this.proceduralPivot.add(this.headPivot);
 
-    const calyx = new THREE.Mesh(geos.calyx, this.stemMat);
-    calyx.rotation.x = Math.PI * 0.5;
-    calyx.position.z = -0.05;
-    this.headPivot.add(calyx);
+    // Spiky seed pod (head node) that cradles the eye core
+    const pod = new THREE.Mesh(geos.pod, this.stemMat);
+    pod.castShadow = true;
+    this.headPivot.add(pod);
+    const podSpikes = new THREE.Mesh(geos.podSpikes, this.thornMat);
+    this.headPivot.add(podSpikes);
 
     this.petals = [];
     for (let i = 0; i < 6; i++) {
@@ -278,14 +468,14 @@ export class StalkerBloom extends Entity {
       pHolder.rotation.z = ang;
 
       const outer = new THREE.Mesh(geos.petal, this.petalMat);
-      outer.position.set(0, 0.34, 0.1);
+      outer.position.set(0, 0.25, -0.02);
       outer.rotation.x = 0.58;
       outer.castShadow = true;
       pHolder.add(outer);
 
       const inner = new THREE.Mesh(geos.petal, this.innerPetalMat);
-      inner.scale.set(0.76, 0.8, 0.35);
-      inner.position.set(0, 0.28, 0.16);
+      inner.scale.set(0.62, 0.66, 0.8);
+      inner.position.set(0, 0.19, 0.02);
       inner.rotation.z = Math.PI / 6;
       inner.rotation.x = 0.38;
       pHolder.add(inner);
@@ -294,9 +484,18 @@ export class StalkerBloom extends Entity {
       this.petals.push({ outer, inner, phase: i * 1.05 });
     }
 
+    const lid = new THREE.Mesh(geos.lid, this.stemMat);
+    lid.position.z = 0.09;
+    this.headPivot.add(lid);
+
+    // Eye core: its colour is the Bloom's state (scan / lock / fire / dead)
     this.eyeMesh = new THREE.Mesh(geos.eye, this.eyeMat);
-    this.eyeMesh.position.z = 0.12;
+    this.eyeMesh.position.z = 0.085;
     this.headPivot.add(this.eyeMesh);
+
+    const pupil = new THREE.Mesh(geos.pupil, this.pupilMat);
+    pupil.position.z = 0.185;
+    this.headPivot.add(pupil);
 
     // Pre-pooled 12 detached 3D crimson petals that fly, flutter & land when the plant is killed
     this.loosePetalMat = new THREE.MeshStandardMaterial({
@@ -797,6 +996,7 @@ export class StalkerBloom extends Entity {
     this.petalMat.color.lerpColors(this._petalAliveCol, this._wiltPetalCol, wiltProgress);
     this.innerPetalMat.color.lerpColors(this._innerAliveCol, this._wiltPetalCol, wiltProgress);
     this.stemMat.color.lerpColors(this._stemAliveCol, this._wiltStemCol, wiltProgress);
+    this.leafMat.color.lerpColors(this._leafAliveCol, this._wiltStemCol, wiltProgress);
 
     if (this._defeatCause === 'solar' && wiltProgress < 0.75) {
       this.innerPetalMat.emissive.copy(this._scorchEmissiveCol);
@@ -1400,6 +1600,10 @@ export class StoneShuttle extends Entity {
 // 4. RESONANCE PRISM — Leak-Free, Precision-Placeable Refractive Crystal
 // -----------------------------------------------------------------------------
 export class ResonancePrism extends Entity {
+  static _sharedParts = null;
+  static _verdigrisMat = null;
+  static _stoneMat = null;
+
   constructor(spawnPos, textures, initialYaw = 0, assets = null) {
     super(spawnPos);
     this.spawnPos = spawnPos.clone();
@@ -1439,39 +1643,194 @@ export class ResonancePrism extends Entity {
     if (assets) this._tryAttachGlb(assets);
   }
 
+  static _getSharedParts() {
+    if (ResonancePrism._sharedParts) return ResonancePrism._sharedParts;
+    const merge = (parts) => {
+      const g = mergeGeometries(parts.map((p) => {
+        const n = p.index ? p.toNonIndexed() : p;
+        if (n.attributes.uv) n.deleteAttribute('uv');
+        return n;
+      }));
+      g.computeVertexNormals();
+      return g;
+    };
+
+    // Stone floor disc
+    const stone = new THREE.CylinderGeometry(0.42, 0.42, 0.03, 28);
+    stone.translate(0, -0.405, 0);
+
+    // Bronze dial base, stepped plinth, neck and yoke (one merged bronze mesh)
+    const baseParts = [];
+    const dial = new THREE.CylinderGeometry(0.31, 0.335, 0.05, 32);
+    dial.translate(0, -0.365, 0);
+    baseParts.push(dial);
+    const step = new THREE.CylinderGeometry(0.17, 0.22, 0.04, 24);
+    step.translate(0, -0.32, 0);
+    baseParts.push(step);
+    const neck = new THREE.CylinderGeometry(0.035, 0.06, 0.07, 12);
+    neck.translate(0, -0.27, 0);
+    baseParts.push(neck);
+    const yoke = new THREE.CylinderGeometry(0.03, 0.03, 0.05, 10);
+    yoke.translate(0, 0.33, 0);
+    baseParts.push(yoke);
+    const yokeCap = new THREE.SphereGeometry(0.03, 8, 6);
+    yokeCap.translate(0, 0.36, 0);
+    baseParts.push(yokeCap);
+    // Side pivots linking the outer ring to the equator band
+    for (const sx of [-1, 1]) {
+      const pin = new THREE.CylinderGeometry(0.026, 0.026, 0.07, 10);
+      pin.rotateZ(Math.PI * 0.5);
+      pin.translate(sx * 0.27, 0, 0);
+      baseParts.push(pin);
+      const knob = new THREE.CylinderGeometry(0.034, 0.034, 0.03, 12);
+      knob.rotateZ(Math.PI * 0.5);
+      knob.translate(sx * 0.315, 0, 0);
+      baseParts.push(knob);
+    }
+    // Outer gimbal ring (faces the beam, so the output stays clear) + rivets
+    const outer = new THREE.TorusGeometry(0.3, 0.02, 8, 44);
+    baseParts.push(outer);
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2 + Math.PI / 12;
+      for (const sz of [-1, 1]) {
+        const rivet = new THREE.SphereGeometry(0.009, 5, 4);
+        rivet.translate(Math.cos(a) * 0.3, Math.sin(a) * 0.3, sz * 0.02);
+        baseParts.push(rivet);
+      }
+    }
+    // Equator band (open short cylinder) with lens-port collars front and back
+    const band = new THREE.CylinderGeometry(0.245, 0.245, 0.05, 40, 1, true);
+    baseParts.push(band);
+    for (const sz of [-1, 1]) {
+      const collar = new THREE.TorusGeometry(0.042, 0.014, 6, 16);
+      collar.translate(0, 0, sz * 0.25);
+      baseParts.push(collar);
+    }
+    // Aiming arrow on the -Z output side: shaft + flat arrowhead
+    const shaft = new THREE.CylinderGeometry(0.016, 0.016, 0.1, 8);
+    shaft.rotateX(Math.PI * 0.5);
+    shaft.translate(0, 0, -0.31);
+    baseParts.push(shaft);
+    const head = new THREE.ConeGeometry(0.075, 0.13, 4);
+    head.scale(1, 1, 0.3);
+    head.rotateX(-Math.PI * 0.5);
+    head.rotateZ(Math.PI * 0.25);
+    head.translate(0, 0, -0.42);
+    baseParts.push(head);
+    const bronze = merge(baseParts);
+
+    // Verdigris accents: dial degree ring + ticks, inner gimbal ring, band trim
+    const verdParts = [];
+    const dialRing = new THREE.TorusGeometry(0.27, 0.01, 6, 40);
+    dialRing.rotateX(Math.PI * 0.5);
+    dialRing.translate(0, -0.338, 0);
+    verdParts.push(dialRing);
+    for (let i = 0; i < 36; i++) {
+      const a = (i / 36) * Math.PI * 2;
+      const len = i % 3 === 0 ? 0.035 : 0.018;
+      const tick = new THREE.BoxGeometry(0.006, 0.006, len);
+      tick.translate(0, 0, 0.3 - len * 0.5);
+      tick.rotateY(a);
+      tick.translate(0, -0.338, 0);
+      verdParts.push(tick);
+    }
+    for (let i = 0; i < 4; i++) {
+      const spoke = new THREE.BoxGeometry(0.012, 0.008, 0.1);
+      spoke.translate(0, 0, 0.21);
+      spoke.rotateY(i * Math.PI * 0.5 + Math.PI * 0.25);
+      spoke.translate(0, -0.336, 0);
+      verdParts.push(spoke);
+    }
+    for (const sy of [-1, 1]) {
+      const trim = new THREE.TorusGeometry(0.247, 0.006, 4, 40);
+      trim.rotateX(Math.PI * 0.5);
+      trim.translate(0, sy * 0.025, 0);
+      verdParts.push(trim);
+    }
+    const verdigris = merge(verdParts);
+
+    // Inner gimbal ring (rotates slowly around Y; spins up when lit)
+    const inner = new THREE.TorusGeometry(0.215, 0.016, 8, 36);
+    inner.rotateY(Math.PI * 0.5);
+
+    // Hexagonal crystal: prism body with pointed caps
+    const body = new THREE.CylinderGeometry(0.075, 0.075, 0.2, 6);
+    const capTop = new THREE.ConeGeometry(0.075, 0.1, 6);
+    capTop.translate(0, 0.15, 0);
+    const capBot = new THREE.ConeGeometry(0.075, 0.1, 6);
+    capBot.rotateX(Math.PI);
+    capBot.translate(0, -0.15, 0);
+    const crystal = mergeGeometries([body, capTop, capBot].map((g) => g.toNonIndexed()));
+    crystal.computeVertexNormals();
+
+    // Glowing parts: lens glass front/back + rune plates on the arrowhead
+    const glowParts = [];
+    for (const sz of [-1, 1]) {
+      const glass = new THREE.CircleGeometry(0.036, 14);
+      if (sz < 0) glass.rotateY(Math.PI);
+      glass.translate(0, 0, sz * 0.252);
+      glowParts.push(glass);
+    }
+    for (const sx of [-1, 1]) {
+      const rune = new THREE.ConeGeometry(0.05, 0.085, 3);
+      rune.scale(1, 1, 0.08);
+      rune.rotateX(-Math.PI * 0.5);
+      rune.rotateZ(Math.PI * 0.25);
+      rune.translate(sx * 0.016, sx * 0.016, -0.415);
+      glowParts.push(rune);
+    }
+    const glow = merge(glowParts);
+
+    ResonancePrism._sharedParts = { stone, bronze, verdigris, inner, crystal, glow };
+    return ResonancePrism._sharedParts;
+  }
+
   _buildMesh(textures) {
     this.mesh = new THREE.Group();
     this.proceduralPivot = new THREE.Group();
     this.mesh.add(this.proceduralPivot);
 
+    const parts = ResonancePrism._getSharedParts();
     const bronzeMat = textures.get('bronze');
     const sharedCrystal = textures.get('prismCrystal');
 
     this.coreMat = sharedCrystal.clone();
     this.coreMat.userData = { ...sharedCrystal.userData, shared: false };
 
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.44, 0.14, 8), bronzeMat);
-    base.position.y = -0.34;
-    base.castShadow = true;
-    base.receiveShadow = true;
+    if (!ResonancePrism._verdigrisMat) {
+      ResonancePrism._verdigrisMat = new THREE.MeshStandardMaterial({
+        color: 0x4f8f7c,
+        roughness: 0.72,
+        metalness: 0.35,
+      });
+      ResonancePrism._verdigrisMat.userData.shared = true;
+      ResonancePrism._stoneMat = new THREE.MeshStandardMaterial({
+        color: 0x6a675e,
+        roughness: 0.92,
+        metalness: 0.02,
+      });
+      ResonancePrism._stoneMat.userData.shared = true;
+    }
 
-    const ringV = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.036, 8, 20), bronzeMat);
-    const ringH = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.032, 8, 20), bronzeMat);
-    ringH.rotation.x = Math.PI * 0.5;
+    const stone = new THREE.Mesh(parts.stone, ResonancePrism._stoneMat);
+    stone.receiveShadow = true;
 
-    this.crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.3, 0), this.coreMat);
-    this.crystal.scale.set(0.92, 1.24, 0.92);
+    const frame = new THREE.Mesh(parts.bronze, bronzeMat);
+    frame.castShadow = true;
+    frame.receiveShadow = true;
+
+    const verdigris = new THREE.Mesh(parts.verdigris, ResonancePrism._verdigrisMat);
+
+    this.innerRing = new THREE.Mesh(parts.inner, ResonancePrism._verdigrisMat);
+    this.innerRing.castShadow = true;
+
+    this.crystal = new THREE.Mesh(parts.crystal, this.coreMat);
     this.crystal.castShadow = true;
 
-    this.pointerMat = new THREE.MeshBasicMaterial({ color: COLORS.PRISM });
-    const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.34, 4), this.pointerMat);
-    arrow.rotation.x = -Math.PI * 0.5;
-    arrow.position.set(0, 0.42, -0.18);
+    this.pointerMat = new THREE.MeshBasicMaterial({ color: COLORS.PRISM, side: THREE.DoubleSide });
+    const glow = new THREE.Mesh(parts.glow, this.pointerMat);
 
-    const lensRim = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.025, 8, 16), this.pointerMat);
-    lensRim.position.set(0, 0, -0.37);
-
-    this.proceduralPivot.add(base, ringV, ringH, this.crystal, arrow, lensRim);
+    this.proceduralPivot.add(stone, frame, verdigris, this.innerRing, this.crystal, glow);
     this.mesh.position.set(this.position.x, this.position.y + 0.42, this.position.z);
     this.mesh.rotation.y = this.yaw;
   }
@@ -1647,6 +2006,7 @@ export class ResonancePrism extends Entity {
       ? 2.25 + Math.sin(time * 9.0) * 0.3
       : 0.62 + Math.sin(time * 2.6) * 0.12;
     this.crystal.rotation.y += dt * (this.isLit ? 3.2 : 0.75);
+    if (this.innerRing) this.innerRing.rotation.y += dt * (this.isLit ? 1.6 : 0.3);
 
     this.mesh.position.set(this.position.x, this.position.y + 0.42, this.position.z);
     this.mesh.rotation.y = this.yaw;

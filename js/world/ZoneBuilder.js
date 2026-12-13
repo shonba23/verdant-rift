@@ -1730,6 +1730,7 @@ export class ZoneBuilder {
         transforms.push({
           side,
           tx: ox + side * lateralDist,
+          lateralDist,
           tz: oz - 1.5 - rand() * (d + 4.0),
           treeH,
           trunkScale: 0.85 + rand() * 0.75,
@@ -1748,13 +1749,18 @@ export class ZoneBuilder {
           for (let i = 0; i < treeCount; i++) {
             const tr = transforms[i];
             const s = (tr.treeH / 16.0) * (0.85 + tr.rJitter * 0.22);
-            dummy.position.set(tr.tx, oy + floorY - 0.65, tr.tz);
+            // Keep the wide GLB crown (~37% of its height in radius) outside the play space
+            const crownR = 0.37 * 16.0 * s * 0.92;
+            const gx = ox + tr.side * Math.max(tr.lateralDist, w * 0.5 + crownR + 0.5);
+            dummy.position.set(gx, oy + floorY - 0.65, tr.tz);
             dummy.rotation.set(tr.tiltX, tr.rotY, tr.tiltZ);
             dummy.scale.set(s * 0.92, s, s * 0.92);
             dummy.updateMatrix();
             inst.setMatrixAt(i, dummy.matrix);
           }
           inst.instanceMatrix.needsUpdate = true;
+          inst.castShadow = true;
+          inst.receiveShadow = true;
           zone.group.add(inst);
         }
       } else {
