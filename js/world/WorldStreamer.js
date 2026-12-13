@@ -10,6 +10,7 @@ import {
 import { Rift } from '../entities/Rift.js';
 import { StalkerBloom } from '../entities/ArcaneMechanics.js';
 import { ZoneBuilder } from './ZoneBuilder.js';
+import { RiftWardenKit, RiftWardenAvatar, FootfallGlyphs } from '../player/RiftWarden.js';
 
 const TEXTURE_SLOTS = [
   'map',
@@ -177,85 +178,82 @@ export class WorldStreamer {
     this._castBounceLight.intensity = 4.6;
   }
 
+  /**
+   * The player's body, forged like the gauntlet (see RiftWarden.js):
+   *  - echo: full Rift Warden seen through rifts (layer 1, portal camera only)
+   *  - first-person body: legs, belt, rune band seen by the main camera when looking down (layer 2)
+   *  - footfall glyphs: a faint gold sigil blooms under each step
+   */
   _setupPlayerEcho() {
-    this._echoGroup = new THREE.Group();
+    this._wardenKit = new RiftWardenKit();
+    this._wardenKit.setAccent(this.activePalette.riftAAccent);
+    this._echoCoreMat = this._wardenKit.core;
+
+    this._echoAvatar = new RiftWardenAvatar(this._wardenKit, { variant: 'echo', layer: 1 });
+    this._echoGroup = this._echoAvatar.group;
     this._echoGroup.visible = false;
-
-    const cloakMat = new THREE.MeshStandardMaterial({
-      color: 0x1e2c24,
-      emissive: 0x0a1c14,
-      emissiveIntensity: 0.45,
-      roughness: 0.72,
-      metalness: 0.14,
-    });
-    cloakMat.userData.shared = true;
-
-    const bronzeMat = this.textures.get('bronze');
-    const auraMat = this.textures.get('echoAura');
-
-    this._echoCoreMat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color(this.activePalette.riftAAccent).multiplyScalar(1.45),
-      toneMapped: false,
-    });
-    this._echoCoreMat.userData.shared = true;
-
-    const robeGeo = new THREE.CylinderGeometry(0.18, 0.34, 1.18, 10);
-    const robe = new THREE.Mesh(robeGeo, cloakMat);
-    robe.position.y = 0.62;
-    this._echoGroup.add(robe);
-
-    const mantleGeo = new THREE.CylinderGeometry(0.28, 0.22, 0.24, 10);
-    const mantle = new THREE.Mesh(mantleGeo, bronzeMat);
-    mantle.position.y = 1.24;
-    this._echoGroup.add(mantle);
-
-    const headGeo = new THREE.OctahedronGeometry(0.17, 1);
-    const head = new THREE.Mesh(headGeo, auraMat);
-    head.position.y = 1.54;
-    this._echoGroup.add(head);
-
-    const visorGeo = new THREE.BoxGeometry(0.18, 0.055, 0.08);
-    const visor = new THREE.Mesh(visorGeo, this._echoCoreMat);
-    visor.position.set(0, 1.54, -0.14);
-    this._echoGroup.add(visor);
-
-    const haloGeo = new THREE.TorusGeometry(0.32, 0.018, 8, 24);
-    this._echoHalo = new THREE.Mesh(haloGeo, auraMat);
-    this._echoHalo.position.set(0, 1.38, 0.12);
-    this._echoGroup.add(this._echoHalo);
-
-    const handOrbGeo = new THREE.SphereGeometry(0.065, 8, 6);
-    this._echoHandOrb = new THREE.Mesh(handOrbGeo, this._echoCoreMat);
-    this._echoHandOrb.position.set(0.32, 1.12, -0.26);
-    this._echoGroup.add(this._echoHandOrb);
-
-    this._echoGeos = [robeGeo, mantleGeo, headGeo, visorGeo, haloGeo, handOrbGeo];
-
-    this._echoGroup.traverse((obj) => {
-      obj.layers.set(1);
-      obj.castShadow = false;
-      obj.receiveShadow = false;
-    });
-
     this.scene.add(this._echoGroup);
+
+    this._fpAvatar = new RiftWardenAvatar(this._wardenKit, { variant: 'firstPerson', layer: 2 });
+    this._fpAvatar.group.visible = false;
+    this.scene.add(this._fpAvatar.group);
+    if (this.player?.camera?.layers) this.player.camera.layers.enable(2);
+
+    this._footGlyphs = new FootfallGlyphs(this._wardenKit, this.scene);
+    this._lastFootstepCount = this.player?.footstepCount || 0;
+    this._echoLastTime = null;
+    this._echoGeos = [...this._echoAvatar.geometries, ...this._fpAvatar.geometries, this._footGlyphs.geometry];
+    this._tmpEye = new THREE.Vector3();
   }
 
-  syncPlayerEcho(visible, time = 0) {
-    if (!this._echoGroup) return;
-    this._echoGroup.visible = Boolean(visible);
-    if (!visible) return;
+  /** Puts the sculpted Meshy gauntlet on the echo's right hand once the GLB has loaded. */
+  setPlayerGauntletModel(glbRoot) {
+    if (this._echoAvatar) this._echoAvatar.setGauntletModel(glbRoot);
+  }
 
-    this._echoGroup.position.copy(this.player.position);
-    this._echoGroup.rotation.y = this.player.yaw;
+  syncPlayerEcho(visible, time = 0, live = true) {
+    if (!this._echoAvatar) return;
+    const dt = this._echoLastTime === null ? 0 : Math.max(0, Math.min(0.1, time - this._echoLastTime));
+    this._echoLastTime = time;
+    const P = this.player;
+    const active = Boolean(P) && live;
 
-    if (this._echoHalo) {
-      this._echoHalo.rotation.z = time * 0.9;
-      this._echoHalo.rotation.x = 0.25 + Math.sin(time * 1.4) * 0.14;
+    // The first-person body only belongs under the player's own eye: hide it in menus and
+    // whenever a cinematic has taken the camera elsewhere.
+    let fpVisible = false;
+    if (active && P.camera) {
+      const eyeY = P.position.y + PHYSICS.EYE_HEIGHT;
+      const cam = P.camera.position;
+      fpVisible = Math.abs(cam.x - P.position.x) < 0.35 && Math.abs(cam.z - P.position.z) < 0.35 && Math.abs(cam.y - eyeY) < 0.45;
     }
-    if (this._echoHandOrb) {
-      const hasHeld = Boolean(this.player.heldCube);
-      this._echoHandOrb.scale.setScalar(hasHeld ? 1.55 : 1.0);
-      this._echoHandOrb.position.set(hasHeld ? 0.18 : 0.32, 1.12 + Math.sin(time * 3.0) * 0.03, hasHeld ? -0.44 : -0.26);
+
+    const anim = {
+      speed: P ? Math.hypot(P.velocity.x, P.velocity.z) : 0,
+      stridePhase: P?._stridePhase,
+      grounded: P ? P.grounded && !P.inAether : true,
+      velY: P ? P.velocity.y : 0,
+      holding: Boolean(P?.heldCube),
+    };
+
+    this._echoGroup.visible = Boolean(visible) && active;
+    if (this._echoGroup.visible) this._echoAvatar.update(dt, P.position, P.yaw, anim);
+
+    this._fpAvatar.group.visible = fpVisible;
+    if (fpVisible) {
+      anim.offsetBack = 0.1;
+      this._fpAvatar.update(dt, P.position, P.yaw, anim);
+    }
+
+    if (this._footGlyphs) {
+      if (active && P.footstepCount !== this._lastFootstepCount) {
+        const side = P.footstepSide || 1;
+        const rx = Math.cos(P.yaw) * 0.11 * side;
+        const rz = -Math.sin(P.yaw) * 0.11 * side;
+        this._footGlyphs.spawn(P.position.x + rx, P.position.y, P.position.z + rz, P.yaw);
+      }
+      this._lastFootstepCount = P ? P.footstepCount : 0;
+      if (!active) this._footGlyphs.hideAll();
+      else this._footGlyphs.update(dt);
     }
   }
 
@@ -845,7 +843,7 @@ export class WorldStreamer {
   loadMenuShowcase() {
     this._clearAllZones();
     this._menuShowcaseActive = false;
-    this.syncPlayerEcho(false, 0);
+    this.syncPlayerEcho(false, 0, false);
 
     const showcaseIdx = ZoneBuilder.hasZone(3) ? 3 : 0;
     const zone = this._createZoneInstance(showcaseIdx, this._spawnOrigin.set(0, 0, 0));
@@ -1265,7 +1263,7 @@ export class WorldStreamer {
   }
 
   updateAmbient(dt, time) {
-    this.syncPlayerEcho(false, time);
+    this.syncPlayerEcho(false, time, false);
     this._updateLivingAtmosphere(dt, time, this._spawnOrigin.set(0, 1.5, -14));
     this._updateAnimatedZoneProps(dt);
 
@@ -1381,4 +1379,4 @@ export class WorldStreamer {
 
     this._updateTransientVFX(dt);
   }
-}
+}

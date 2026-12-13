@@ -81,6 +81,19 @@ export class PlayerController {
     this._camKickRoll = 0;
     this._transitFovKick = 0;
 
+    // "Alive" first-person camera: stride-synced bob & footfalls, idle breathing, spring landings,
+    // banking into fast turns. Every term is zeroed by Reduced Motion.
+    this._stridePhase = 0;      // advances PI per footstep; footfall lands on each multiple of PI
+    this._bobAmp = 0;           // 0 idle .. 1 full walking speed (smoothed)
+    this._stepThud = 0;         // short downward settle on every footfall
+    this._landY = 0;            // spring-damped landing dip (metres, negative = down)
+    this._landVel = 0;
+    this._turnRoll = 0;
+    this._lifeTime = 0;
+    this._wasWalking = false;
+    this.footstepCount = 0;     // polled by WorldStreamer for footfall glyphs + body animation
+    this.footstepSide = 1;      // +1 right foot, -1 left foot
+
     this.heldCube = null;
     this._prismYawOffset = 0;
     this.aimingPortalable = false;
@@ -135,6 +148,10 @@ export class PlayerController {
     this.hand.setReducedMotion(this.reducedMotion);
     if (this.reducedMotion) {
       this._landDip = 0;
+      this._landY = 0;
+      this._landVel = 0;
+      this._turnRoll = 0;
+      this._stepThud = 0;
       this._strafeRoll = 0;
       this._camKickPitch = 0;
       this._camKickRoll = 0;
@@ -169,6 +186,11 @@ export class PlayerController {
     this._camKickPitch = 0;
     this._camKickRoll = 0;
     this._transitFovKick = 0;
+    this._landY = 0;
+    this._landVel = 0;
+    this._bobAmp = 0;
+    this._stepThud = 0;
+    this._turnRoll = 0;
     this.chronosBlend = 0;
     this.flingStreakIntensity = 0;
     this.inAether = false;
@@ -197,17 +219,25 @@ export class PlayerController {
 
   syncCamera() {
     const motionScale = this.reducedMotion ? 0 : 1;
-    const bobOffsetY = Math.sin(this._bobTimer * 2.0) * 0.036 * motionScale;
+    const amp = this._bobAmp * motionScale;
+    const phase = this._stridePhase;
+    // Head rises mid-stride and settles on each footfall; weight shifts side to side once per two steps
+    const bobY = (Math.abs(Math.sin(phase)) - 0.5) * 0.05 * amp;
+    const bobX = Math.sin(phase) * 0.016 * amp;
+    // Slow breathing when standing still (position + roll only, so the aim ray never drifts)
+    const still = (1 - this._bobAmp) * motionScale;
+    const breathY = Math.sin(this._lifeTime * 1.55) * 0.0045 * still;
+    const breathRoll = Math.sin(this._lifeTime * 0.61) * 0.0016 * still;
 
     this.camera.position.set(
-      this.position.x,
-      this.position.y + PHYSICS.EYE_HEIGHT + bobOffsetY - this._landDip * motionScale,
-      this.position.z
+      this.position.x + Math.cos(this.yaw) * bobX,
+      this.position.y + PHYSICS.EYE_HEIGHT + (bobY + breathY - this._stepThud * 0.007 + this._landY) * motionScale,
+      this.position.z - Math.sin(this.yaw) * bobX
     );
     this.camera.rotation.set(
       this.pitch + this._camKickPitch * motionScale,
       this.yaw,
-      (this._strafeRoll + this._camKickRoll) * motionScale
+      (this._strafeRoll + this._camKickRoll + this._turnRoll - Math.sin(phase) * 0.0055 * amp + breathRoll) * motionScale
     );
     this.camera.updateMatrixWorld();
   }
@@ -250,7 +280,11 @@ export class PlayerController {
     }
     if (!this.reducedMotion) {
       this._landDip = Math.min(0.20, impact * 0.012);
+      // Knees absorb the fall: downward spring impulse + a little nod that eases straight back
+      this._landVel = Math.min(this._landVel, -Math.min(2.4, 0.35 + impact * 0.11));
+      this._camKickPitch -= Math.min(0.028, impact * 0.0016);
     }
+    this._stridePhase = Math.floor(this._stridePhase / Math.PI) * Math.PI + Math.PI * 0.45;
   }
 
   /** Called by Rift.transitBody after it has already transformed position, velocity and view. */
@@ -776,19 +810,40 @@ export class PlayerController {
     const horizSpd = Math.hypot(this.velocity.x, this.velocity.z);
     const isWalking = this.grounded && !this.inAether && horizSpd > 0.65;
 
+    this._lifeTime += lookDt;
+    const targetAmp = isWalking ? Math.min(1, horizSpd / PHYSICS.PLAYER_SPEED) : 0;
+    this._bobAmp += (targetAmp - this._bobAmp) * Math.min(1, dt * (isWalking ? 7.0 : 5.0));
     if (isWalking) {
-      this._bobTimer += dt * (4.4 + horizSpd * 0.42);
-      this._stepTimer += dt * (horizSpd / 2.2); // one footstep per ~2.2 m stride
-      if (this._stepTimer >= 1.0) {
-        this._stepTimer = 0;
-        world.audio.play('step');
+      if (!this._wasWalking) {
+        // First footfall comes ~0.45 stride after setting off (matches the old step timer)
+        this._stridePhase = Math.floor(this._stridePhase / Math.PI) * Math.PI + Math.PI * 0.55;
       }
-    } else {
-      this._stepTimer = 0.55;
+      this._bobTimer += dt * (4.4 + horizSpd * 0.42);
+      const prevStep = Math.floor(this._stridePhase / Math.PI);
+      this._stridePhase += dt * (horizSpd / 2.2) * Math.PI; // one footstep per ~2.2 m stride
+      if (Math.floor(this._stridePhase / Math.PI) !== prevStep) {
+        world.audio.play('step');
+        this.footstepCount++;
+        this.footstepSide = -this.footstepSide;
+        this._stepThud = 1.0;
+        if (typeof this.hand.triggerStep === 'function') this.hand.triggerStep(this.footstepSide);
+      }
+      if (this._stridePhase > Math.PI * 4096) this._stridePhase -= Math.PI * 4096;
     }
+    this._wasWalking = isWalking;
+    this._stepThud = Math.max(0, this._stepThud - dt * 9.0);
 
     if (!this.reducedMotion) {
       this._landDip = Math.max(0, this._landDip - dt * 0.85);
+      // Underdamped spring (k 150, c 15): dips, recovers, tiny overshoot
+      this._landVel += (-150 * this._landY - 15 * this._landVel) * dt;
+      this._landY += this._landVel * dt;
+      if (Math.abs(this._landY) < 1e-5 && Math.abs(this._landVel) < 1e-4) { this._landY = 0; this._landVel = 0; }
+      this._landY = Math.max(-0.16, Math.min(0.05, this._landY));
+      // Bank gently into fast mouse turns (roll only: the crosshair stays put)
+      const yawRate = lookDt > 0 ? (this.input?.lookYawDelta || 0) / Math.max(1 / 240, lookDt) : 0;
+      const targetTurnRoll = Math.max(-0.02, Math.min(0.02, yawRate * 0.0042));
+      this._turnRoll += (targetTurnRoll - this._turnRoll) * Math.min(1, lookDt * 6.0);
       const kickDecay = Math.exp(-13.5 * lookDt);
       this._camKickPitch *= kickDecay;
       this._camKickRoll *= kickDecay;
@@ -800,7 +855,7 @@ export class PlayerController {
 
       const speedBoost = this.inAether
         ? 8.0
-        : Math.max(0, Math.min(11.0, (totalSpd - 9.2) * 0.72));
+        : Math.max(0, Math.min(11.0, (totalSpd - 9.2) * 0.72)) + this._bobAmp * 1.4;
       const targetFov = Math.min(
         COMFORT_DEFAULTS.maxFov + 8,
         this.baseFov + speedBoost + this._transitFovKick
@@ -827,18 +882,22 @@ export class PlayerController {
       }
     }
 
-    this.hand.update(
-      dt,
-      isWalking,
-      horizSpd / PHYSICS.PLAYER_SPEED,
-      moveStrafe,
-      this._landDip,
-      Boolean(this.heldCube),
+    // Named fields: the old positional call landed in the wrong RiftHand.update slots (walking
+    // speed read as 0/1, land dip tinted the accent, holding a relic switched on reduced motion).
+    this.hand.update(dt, {
+      speed: horizSpd,
+      grounded: this.grounded && !this.inAether,
+      holding: Boolean(this.heldCube),
+      reducedMotion: this.reducedMotion,
+      aimValid: this.aimingPortalable,
+      strafe: moveStrafe,
+      forward: moveFwd,
       swayX,
       swayY,
-      this.velocity.y,
-      this.aimingPortalable,
-      this.inAether
-    );
+      velY: this.velocity.y,
+      inAether: this.inAether,
+      stridePhase: this._stridePhase,
+      bobAmp: this._bobAmp,
+    });
   }
-}
+}

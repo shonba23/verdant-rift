@@ -11,7 +11,7 @@ const DAMAGE_CRIMSON = 0xff3b30;
 // Pose data for public/assets/models/rift_hand.glb (measured from the mesh: wrist ring centre,
 // wrist->fingertip axis, back-of-hand direction, palm centre; all in raw model units).
 // `scale` and `mount` place it in the viewmodel rig (metres, rig-local).
-const CUSTOM_MODEL_FRAME = {
+export const CUSTOM_MODEL_FRAME = {
   wrist: [-0.2829, -0.5238, -0.1578],
   axis: [0.4567, 0.1118, 0.8826],
   dorsal: [0.2244, 0.9455, -0.2359],
@@ -90,6 +90,20 @@ export class RiftHand {
     this._prismTwist = 0;
     this._interactPulse = 0;
     this._channelBlend = 0;
+    // Movement-reactive motion (fed by PlayerController's named-field update)
+    this._stridePhase = null;
+    this._stepJolt = 0;
+    this._stepSide = 1;
+    this._swayX = 0;
+    this._swayY = 0;
+    this._swayVX = 0;
+    this._swayVY = 0;
+    this._strafeLean = 0;
+    this._fallLift = 0;
+    this._pushBack = 0;
+    this._aetherBlend = 0;
+    this._stillTime = 0;
+    this._idleFlare = 0;
     this._isHolding = false;
     this._isChanneling = false;
     this._aimValid = false;
@@ -969,6 +983,12 @@ export class RiftHand {
     this._jumpKick = 1.0;
   }
 
+  /** Footfall: tiny downward jolt, nudged toward the planted foot. */
+  triggerStep(side = 1) {
+    this._stepJolt = 1.0;
+    this._stepSide = side >= 0 ? 1 : -1;
+  }
+
   triggerLand(impact = 0.7) {
     const clamped = Math.max(0.2, Math.min(1.5, Number(impact) || 0.7));
     this._landDip = Math.max(this._landDip, clamped);
@@ -1011,9 +1031,24 @@ export class RiftHand {
     let isGrounded = true;
     let isHolding = this._isHolding;
     let reducedMotion = this._reducedMotion;
+    let strafe = 0;
+    let forward = 0;
+    let swayIn = 0;
+    let swayInY = 0;
+    let velY = 0;
+    let inAether = false;
+    let bobAmpIn = null;
 
     if (arg1 && typeof arg1 === 'object') {
       moveSpeed = Number(arg1.speed ?? arg1.moveSpeed ?? 0);
+      strafe = Number(arg1.strafe) || 0;
+      forward = Number(arg1.forward) || 0;
+      swayIn = Number(arg1.swayX) || 0;
+      swayInY = Number(arg1.swayY) || 0;
+      velY = Number(arg1.velY) || 0;
+      inAether = Boolean(arg1.inAether);
+      if (Number.isFinite(arg1.stridePhase)) this._stridePhase = arg1.stridePhase;
+      if (Number.isFinite(arg1.bobAmp)) bobAmpIn = arg1.bobAmp;
       isGrounded = arg1.grounded !== undefined ? Boolean(arg1.grounded) : true;
       if (arg1.holding !== undefined || arg1.isHolding !== undefined) {
         isHolding = Boolean(arg1.holding ?? arg1.isHolding);
@@ -1050,26 +1085,61 @@ export class RiftHand {
     const motionScale = reducedMotion ? 0.28 : 1.0;
 
     const movingFactor = isGrounded ? Math.min(1, moveSpeed / 6.2) : 0;
-    this._bobBlend += (movingFactor - this._bobBlend) * Math.min(1, safeDt * 8.0);
+    this._bobBlend += ((bobAmpIn ?? movingFactor) - this._bobBlend) * Math.min(1, safeDt * 8.0);
     this._walkPhase += safeDt * (3.2 + movingFactor * 6.8);
 
-    const bobX = Math.cos(this._walkPhase) * 0.009 * this._bobBlend * motionScale;
-    const bobY = Math.abs(Math.sin(this._walkPhase)) * 0.011 * this._bobBlend * motionScale;
+    // Figure-eight walk sway locked to the camera's footfalls when the controller supplies a stride phase
+    const ph = this._stridePhase ?? this._walkPhase;
+    const bobX = (this._stridePhase !== null ? Math.sin(ph) * 0.011 : Math.cos(ph) * 0.009) * this._bobBlend * motionScale;
+    const bobY = (this._stridePhase !== null ? (0.5 + 0.5 * Math.cos(ph * 2.0)) * 0.012 : Math.abs(Math.sin(ph)) * 0.011) * this._bobBlend * motionScale;
     const breatheY = Math.sin(this._elapsed * 1.75) * 0.0038 * motionScale;
+    const breatheRot = Math.sin(this._elapsed * 1.75 - 0.6) * 0.012 * motionScale;
+
+    // Look sway: the gauntlet lags behind mouse turns on a soft spring, then settles
+    const kS = 110;
+    const cS = 2 * Math.sqrt(kS) * 0.62;
+    this._swayVX += -swayIn * 9.0;
+    this._swayVY += swayInY * 9.0;
+    this._swayVX += (-kS * this._swayX - cS * this._swayVX) * safeDt;
+    this._swayVY += (-kS * this._swayY - cS * this._swayVY) * safeDt;
+    this._swayX = Math.max(-0.045, Math.min(0.045, this._swayX + this._swayVX * safeDt));
+    this._swayY = Math.max(-0.035, Math.min(0.035, this._swayY + this._swayVY * safeDt));
+
+    // Lean against strafing, rise with the fall (inertia), pull in when running forward, float in Aether
+    const blendK = Math.min(1, safeDt * 7.0);
+    this._strafeLean += (strafe - this._strafeLean) * blendK;
+    const liftTarget = isGrounded ? 0 : Math.max(-0.022, Math.min(0.03, -velY * 0.0024));
+    this._fallLift += (liftTarget - this._fallLift) * Math.min(1, safeDt * 6.0);
+    this._pushBack += ((isGrounded ? Math.max(0, forward) * this._bobBlend : 0) - this._pushBack) * blendK;
+    this._aetherBlend += ((inAether ? 1 : 0) - this._aetherBlend) * Math.min(1, safeDt * 3.0);
+    this._stepJolt = Math.max(0, this._stepJolt - safeDt * 8.0);
+
+    // After a few seconds of stillness the gauntlet "breathes" a flare of gold every ~6 s
+    this._stillTime = this._bobBlend < 0.05 && !this._isHolding ? this._stillTime + safeDt : 0;
+    const flareCycle = this._stillTime > 3.0 ? ((this._stillTime - 3.0) % 6.0) / 6.0 : 1;
+    this._idleFlare = flareCycle < 0.25 ? Math.sin((flareCycle / 0.25) * Math.PI) : 0;
+
+    const ms = motionScale;
+    const liveX = (this._swayX - this._strafeLean * 0.012 + this._stepSide * this._stepJolt * 0.003) * ms;
+    const liveY = (this._swayY - this._stepJolt * 0.007 + this._fallLift - this._pushBack * 0.006
+      + Math.sin(this._elapsed * 2.1) * 0.010 * this._aetherBlend) * ms;
+    const liveZ = this._pushBack * 0.014 * ms;
     const fizzleX = this._fizzleShake > 0 ? Math.sin(this._elapsed * 58.0) * 0.015 * this._fizzleShake * motionScale : 0;
     const jumpY = Math.sin(this._jumpKick * Math.PI) * 0.022 * motionScale;
     const landY = -Math.sin(Math.min(1, this._landDip) * Math.PI) * 0.032 * Math.min(1.3, this._landDip) * motionScale;
     const hitJolt = Math.max(this._damageKick, this._bloomKick);
 
     this.rig.position.lerpVectors(this._idlePos, this._channelPos, cSmooth);
-    this.rig.position.x += bobX + fizzleX + hitJolt * 0.02 * motionScale;
-    this.rig.position.y += breatheY - bobY + jumpY + landY + this._recoil * 0.014 - hitJolt * 0.024 * motionScale;
-    this.rig.position.z += this._recoil * 0.048 - this._interactPulse * 0.020 * motionScale + hitJolt * 0.032 * motionScale;
+    this.rig.position.x += bobX + fizzleX + hitJolt * 0.02 * motionScale + liveX;
+    this.rig.position.y += breatheY - bobY + jumpY + landY + this._recoil * 0.014 - hitJolt * 0.024 * motionScale + liveY;
+    this.rig.position.z += this._recoil * 0.048 - this._interactPulse * 0.020 * motionScale + hitJolt * 0.032 * motionScale + liveZ;
 
     this.rig.rotation.set(
-      this._idleRot.x + (this._channelRot.x - this._idleRot.x) * cSmooth + this._recoil * 0.12 - hitJolt * 0.16 * motionScale,
-      this._idleRot.y + (this._channelRot.y - this._idleRot.y) * cSmooth,
-      this._idleRot.z + (this._channelRot.z - this._idleRot.z) * cSmooth - bobX * 1.2 + this._prismTwist * motionScale - hitJolt * 0.20 * motionScale,
+      this._idleRot.x + (this._channelRot.x - this._idleRot.x) * cSmooth + this._recoil * 0.12 - hitJolt * 0.16 * motionScale
+        + breatheRot - this._swayY * 1.4 * ms + this._fallLift * 1.6 * ms,
+      this._idleRot.y + (this._channelRot.y - this._idleRot.y) * cSmooth + this._swayX * 2.2 * ms,
+      this._idleRot.z + (this._channelRot.z - this._idleRot.z) * cSmooth - bobX * 1.2 + this._prismTwist * motionScale - hitJolt * 0.20 * motionScale
+        + (this._strafeLean * 0.07 + this._swayX * 1.1 + Math.sin(this._elapsed * 1.6) * 0.05 * this._aetherBlend) * ms,
       'YXZ'
     );
 
@@ -1084,7 +1154,7 @@ export class RiftHand {
     }
 
     // Continuously rotate the 3D tilted golden wrist rune band
-    const spinBoost = 1.0 + cSmooth * 1.8 + this._castFlash * 3.0 + this._transitPulse * 3.5;
+    const spinBoost = 1.0 + cSmooth * 1.8 + this._castFlash * 3.0 + this._transitPulse * 3.5 + this._idleFlare * 2.0 + this._bobBlend * 0.6;
     if (this._wristBandTex && this._wristBandGroup) {
       this._wristBandTex.offset.x = (this._wristBandTex.offset.x + safeDt * 0.14 * spinBoost) % 1;
       if (this._customModelAttached) {
@@ -1107,7 +1177,7 @@ export class RiftHand {
       }
       if (this._customArmorMat) {
         const sigilBreath = 0.55 * (0.5 + 0.5 * Math.sin(this._elapsed * 2.1));
-        this._customArmorMat.emissiveIntensity = 1.7 + sigilBreath + (this._aimValid ? 0.4 : 0) + cSmooth * 0.7 + this._castFlash * 1.4;
+        this._customArmorMat.emissiveIntensity = 1.7 + sigilBreath + (this._aimValid ? 0.4 : 0) + cSmooth * 0.7 + this._castFlash * 1.4 + this._idleFlare * 1.3;
       }
       if (this._customRingMat) {
         this._customRingMat.emissiveIntensity = 1.2 + 0.35 * Math.sin(this._elapsed * 2.6 + 1.2) + cSmooth * 1.0 + this._castFlash * 1.8 + this._transitPulse * 1.5;
@@ -1187,7 +1257,7 @@ export class RiftHand {
 
     if (this._motePoints && this._motePosAttr) {
       const arr = this._motePosAttr.array;
-      const rate = (reducedMotion ? 0.35 : 1.0) * (1.0 + cSmooth * 1.6 + this._castFlash * 2.5 + this._transitPulse * 2.0);
+      const rate = (reducedMotion ? 0.35 : 1.0) * (1.0 + cSmooth * 1.6 + this._castFlash * 2.5 + this._transitPulse * 2.0 + this._idleFlare * 1.5 + this._bobBlend * 0.8);
       for (let i = 0; i < MOTE_COUNT; i++) {
         const m = this._moteData[i];
         m.t += safeDt * m.speed * rate;
@@ -1232,4 +1302,4 @@ export class RiftHand {
     this._motePosAttr = null;
     this._dorsalMat = null;
   }
-}
+}
