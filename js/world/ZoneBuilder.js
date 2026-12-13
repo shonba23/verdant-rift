@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { PropKit, buildCrumbledWall, buildRuinArch, buildHeartwoodTree, addCanopy } from './RuinProps.js';
 import { PHYSICS, WORLD_MAP, COLORS } from '../core/Constants.js';
 import {
   SanctuaryGate,
@@ -31,7 +32,7 @@ const WORLD_TILED_STYLES = Object.freeze({
   floor: 4.0, // one Sanctuary Floor Tile per 4 m grid cell
   sanctuaryWall: 4.0,
   cavernRock: 2.8,
-  acid: 4.0, // one whirlpool per 4 m hazard tile
+  acid: 4.0, // clear water over one 4 m submerged floor tile
   glass: 3.0,
   trimMetal: 2.6,
   moss: 2.4,
@@ -192,6 +193,10 @@ export class ZoneBuilder {
 
       celestialVista(cfg = {}) {
         ZoneBuilder.buildCelestialSpireVista(zone, world, cfg);
+      },
+
+      heartwoodTree(lx, ly, lz, opts = {}) {
+        ZoneBuilder.buildHeartwoodTree(zone, world, ox + lx, oy + ly, oz + lz, opts);
       },
 
       staircase(lx, ly, lz, opts = {}) {
@@ -482,20 +487,17 @@ export class ZoneBuilder {
   }
 
   /**
-   * Sanctuary Deep Water Hazard dressing over every hazard pool: submerged iron spikes
-   * breaking the surface (kept clear of anything standing in the water) and two drifting
-   * mist sheets. Visual only; the hazard collider and kill volume are untouched.
+   * Sanctuary Water Block dressing: a few leaves floating on every hazard pool, kept clear of
+   * anything standing in the water. Visual only; the hazard collider and kill volume are untouched.
    */
   static placeHazardWaterDecor(zone, world) {
     const boxes = zone._hazardWaterBoxes;
     zone._hazardWaterBoxes = null;
     if (!boxes || boxes.length === 0) return;
     const colliders = this._zoneColliders(zone, world);
-    const spikeMat = world.textures.get('rustIron');
-    const mist1 = world.textures.get('hazardMist');
-    const mist2 = world.textures.get('hazardMist2');
+    const leafMat = world.textures.get('leaf');
 
-    const spikes = [];
+    const leaves = [];
     let seed = (zone.zoneIndex + 7) * 7919;
     const rand = () => {
       seed = (seed * 16807) % 2147483647;
@@ -504,56 +506,42 @@ export class ZoneBuilder {
 
     for (const b of boxes) {
       const top = b.cy + b.sy * 0.5;
-      // Tile centres sit on the box centre and every 4 m from it (matches the whirlpool UVs)
-      const nx = Math.floor((b.sx * 0.5) / 4);
-      const nz = Math.floor((b.sz * 0.5) / 4);
-      for (let i = -nx; i <= nx; i++) {
-        for (let k = -nz; k <= nz; k++) {
-          const tx = b.cx + i * 4;
-          const tz = b.cz + k * 4;
-          for (let n = 0; n < 3; n++) {
-            const ang = rand() * Math.PI * 2;
-            const rad = 1.05 + rand() * 0.75;
-            const x = tx + Math.cos(ang) * rad;
-            const z = tz + Math.sin(ang) * rad;
-            if (Math.abs(x - b.cx) > b.sx * 0.5 - 0.5 || Math.abs(z - b.cz) > b.sz * 0.5 - 0.5) continue;
-            let blocked = false;
-            for (let c = 0; c < colliders.length && !blocked; c++) {
-              const bx = colliders[c].box;
-              if (colliders[c].isHazard) continue;
-              if (bx.max.y <= top - 0.25 || bx.min.y > top + 1.2) continue;
-              if (x > bx.min.x - 0.45 && x < bx.max.x + 0.45 && z > bx.min.z - 0.45 && z < bx.max.z + 0.45) blocked = true;
-            }
-            if (!blocked) spikes.push({ x, z, top, h: 0.75 + rand() * 0.5, tilt: (rand() - 0.5) * 0.35, yaw: rand() * Math.PI });
+      // Grass islands in the chasm, along both side walls (staggered 4 m between sides), seen
+      // from the bridges above. placeGrassBeds drops any cell that something stands in.
+      if (b.sx >= 12 && b.sz >= 8) {
+        zone._grassBedCandidates = zone._grassBedCandidates || [];
+        const zMin = b.cz - b.sz * 0.5 + 2.2;
+        const zMax = b.cz + b.sz * 0.5 - 2.2;
+        for (const side of [-1, 1]) {
+          for (let z = zMax - (side > 0 ? 0 : 4); z >= zMin; z -= 8) {
+            zone._grassBedCandidates.push({ x: b.cx + side * (b.sx * 0.5 - 2.1), y: top + 0.05, z, island: true });
           }
         }
       }
-
-      // Two mist sheets drifting above the surface
-      for (const [mat, lift, scale] of [[mist1, 0.35, 9], [mist2, 0.95, 13]]) {
-        if (!mat) continue;
-        const g = new THREE.PlaneGeometry(b.sx, b.sz);
-        const uv = g.attributes.uv;
-        for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * (b.sx / scale), uv.getY(i) * (b.sz / scale));
-        g.rotateX(-Math.PI * 0.5);
-        const m = new THREE.Mesh(g, mat);
-        m.position.set(b.cx, top + lift, b.cz);
-        m.renderOrder = 2;
-        m.userData.decorative = true;
-        m.userData.zoneId = zone.zoneId;
-        zone.group.add(m);
+      const count = Math.round((b.sx * b.sz) / 16 * 1.4);
+      for (let n = 0; n < count; n++) {
+        const x = b.cx + (rand() - 0.5) * (b.sx - 0.6);
+        const z = b.cz + (rand() - 0.5) * (b.sz - 0.6);
+        let blocked = false;
+        for (let c = 0; c < colliders.length && !blocked; c++) {
+          const bx = colliders[c].box;
+          if (colliders[c].isHazard) continue;
+          if (bx.max.y <= top - 0.25 || bx.min.y > top + 0.5) continue;
+          if (x > bx.min.x - 0.2 && x < bx.max.x + 0.2 && z > bx.min.z - 0.2 && z < bx.max.z + 0.2) blocked = true;
+        }
+        if (!blocked) leaves.push({ x, z, top, s: 0.16 + rand() * 0.12, yaw: rand() * Math.PI * 2 });
       }
     }
 
-    if (spikes.length > 0 && spikeMat) {
-      const geo = new THREE.ConeGeometry(0.12, 1, 5);
-      geo.translate(0, 0.5, 0);
-      const inst = new THREE.InstancedMesh(geo, spikeMat, spikes.length);
+    if (leaves.length > 0 && leafMat) {
+      const geo = new THREE.PlaneGeometry(1, 1.3);
+      geo.rotateX(-Math.PI * 0.5);
+      const inst = new THREE.InstancedMesh(geo, leafMat, leaves.length);
       const dummy = new THREE.Object3D();
-      spikes.forEach((s, i) => {
-        dummy.position.set(s.x, s.top - 0.3, s.z);
-        dummy.rotation.set(s.tilt, s.yaw, s.tilt * 0.6);
-        dummy.scale.set(1, s.h, 1);
+      leaves.forEach((l, i) => {
+        dummy.position.set(l.x, l.top + 0.012, l.z);
+        dummy.rotation.set(0, l.yaw, 0);
+        dummy.scale.set(l.s, 1, l.s);
         dummy.updateMatrix();
         inst.setMatrixAt(i, dummy.matrix);
       });
@@ -562,7 +550,7 @@ export class ZoneBuilder {
       inst.userData.zoneId = zone.zoneId;
       zone.group.add(inst);
     }
-    zone.hazardSpikeCount = spikes.length;
+    zone.floatingLeafCount = leaves.length;
   }
 
   /**
@@ -599,7 +587,7 @@ export class ZoneBuilder {
       }
       if (!blocked) chosen.push(c);
     }
-    zone.grassBedCount = chosen.length;
+    zone.grassBedCount = (zone.grassBedCount || 0) + chosen.length;
     if (chosen.length === 0) return;
 
     const turfGeos = [];
@@ -680,6 +668,7 @@ export class ZoneBuilder {
     const spec = this._getSpec(zoneIndex);
     const ctx = this._makeCtx(zone, world);
     if (typeof spec.buildForest === 'function') spec.buildForest(ctx);
+    this.placeGrassBeds(zone, world); // meadow beds queued by the forest backdrop
     this.applyTrailerDressing(zone, world);
 
     // Auto-mount Celestial Astrolabe Spire Vista in Chapter V, VII & VIII twilight/finale backdrops
@@ -2289,10 +2278,11 @@ export class ZoneBuilder {
       : world.textures.get('godray');
     const dummy = new THREE.Object3D();
 
-    const forestFloor = new THREE.Mesh(
-      new THREE.PlaneGeometry(w + 116, d + 84),
-      world.textures.get('forestGround')
-    );
+    // Meadow ground between the levels (Sanctuary Grass Block turf, 4 m per repeat)
+    const groundGeo = new THREE.PlaneGeometry(w + 116, d + 84);
+    const guv = groundGeo.attributes.uv;
+    for (let i = 0; i < guv.count; i++) guv.setXY(i, guv.getX(i) * (w + 116) / 4, guv.getY(i) * (d + 84) / 4);
+    const forestFloor = new THREE.Mesh(groundGeo, world.textures.get('meadowTurf') || world.textures.get('forestGround'));
     forestFloor.rotation.x = -Math.PI / 2;
     forestFloor.position.set(ox, oy + floorY - 0.65, oz + midZ - 14);
     forestFloor.receiveShadow = true;
@@ -2304,6 +2294,38 @@ export class ZoneBuilder {
       return (seed - 1) / 2147483646;
     };
 
+    // Meadow between the levels: curbed grass beds beside the hall and under the sky
+    // corridors, plus loose tufts over the ground, all seen from the bridges above.
+    {
+      const gy = oy + floorY - 0.65;
+      zone._grassBedCandidates = zone._grassBedCandidates || [];
+      for (const side of [-1, 1]) {
+        for (let z = oz - 2 - (side > 0 ? 4 : 0); z > oz - d - 18; z -= 8) {
+          zone._grassBedCandidates.push({ x: ox + side * (w * 0.5 + 4.6), y: gy, z, meadow: true });
+        }
+        for (let z = oz - d - 4 - (side > 0 ? 0 : 4); z > oz - d - 18; z -= 8) {
+          zone._grassBedCandidates.push({ x: ox + side * 6.2, y: gy, z, meadow: true });
+        }
+      }
+      const tuftCount = 320;
+      const tufts = new THREE.InstancedMesh(this._createTallGrassClusterGeometry(), grassMat, tuftCount);
+      for (let i = 0; i < tuftCount; i++) {
+        const side = i % 2 === 0 ? -1 : 1;
+        const tx = ox + side * (w * 0.5 + 1.2 + Math.pow(rand(), 1.6) * 34);
+        const tz = oz + 6 - rand() * (d + 30);
+        const ts = 0.6 + rand() * 0.6;
+        dummy.position.set(tx, gy, tz);
+        dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+        dummy.scale.set(ts, ts * (0.8 + rand() * 0.5), ts);
+        dummy.updateMatrix();
+        tufts.setMatrixAt(i, dummy.matrix);
+      }
+      tufts.instanceMatrix.needsUpdate = true;
+      tufts.userData.decorative = true;
+      zone.group.add(tufts);
+    }
+
+    const treeSpots = [];
     if (treeCount > 0) {
       const glbTreeParts = world.assets?.getInstancedParts?.('ancient_tree');
       const wallSpanH = Math.max(h, h - floorY);
@@ -2326,6 +2348,9 @@ export class ZoneBuilder {
           rJitter: rand(),
           cJitter: rand(),
         });
+        const tr = transforms[transforms.length - 1];
+        const crownR = 0.37 * 16.0 * ((tr.treeH / 16.0) * (0.85 + tr.rJitter * 0.22)) * 0.92;
+        treeSpots.push([tr.tx, tr.tz], [ox + side * Math.max(lateralDist, w * 0.5 + crownR + 0.5), tr.tz]);
       }
 
       if (glbTreeParts && glbTreeParts.length > 0) {
@@ -2554,6 +2579,54 @@ export class ZoneBuilder {
 
     // Levitating dark stone shards & soft warm-gold airborne spores above every open-air sanctuary
     this._addLevitatingCourtyardAtmosphere(zone, world, { w, h, d, floorY });
+
+    this.placeMeadowRuins(zone, world, { w, d, gy: oy + floorY - 0.65, treeSpots });
+  }
+
+  /**
+   * Crumbled Sanctuary wall panels and freestanding Ruin Arches standing in the meadow beside
+   * the hall, facing it, kept clear of the backdrop trees. Outside the playable space, so they
+   * carry no colliders; merged into a few decorative meshes.
+   */
+  static placeMeadowRuins(zone, world, { w, d, gy, treeSpots }) {
+    const ox = zone.origin.x;
+    const oz = zone.origin.z;
+    let seed = (zone.zoneIndex + 11) * 48271;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+    const kit = new PropKit();
+    const placed = [];
+    let count = 0;
+    for (const side of [-1, 1]) {
+      let kind = side > 0 ? 1 : 0;
+      for (let z = oz - 3 - (side > 0 ? 5 : 0); z > oz - d - 8; z -= 10 + rand() * 4) {
+        const x = ox + side * (w * 0.5 + 8.5 + rand() * 3.5);
+        const clear = treeSpots.every(([tx, tz]) => Math.hypot(tx - x, tz - z) > 4.2) &&
+          placed.every(([px, pz]) => Math.hypot(px - x, pz - z) > 6);
+        if (!clear) continue;
+        kit.place(x, gy, z, side * Math.PI * 0.5 + (rand() - 0.5) * 0.5);
+        if (kind % 2 === 0) buildCrumbledWall(kit, zone.zoneIndex * 10 + count);
+        else buildRuinArch(kit, zone.zoneIndex * 10 + count);
+        placed.push([x, z]);
+        kind += 1;
+        count += 1;
+      }
+    }
+    kit.build(zone, world);
+    zone.meadowRuinCount = count;
+  }
+
+  /** The Heartwood Tree landmark (scenery only, no colliders). */
+  static buildHeartwoodTree(zone, world, x, y, z, { rotY = 0, scale = 1 } = {}) {
+    const kit = new PropKit();
+    kit.place(x, y, z, rotY, scale);
+    const clumps = buildHeartwoodTree(kit, world, zone.zoneIndex + 1);
+    const matrix = kit.matrix.clone();
+    kit.build(zone, world);
+    addCanopy(zone, world, clumps, this._createVolumetricCanopyGeometry(), matrix);
+    zone.heartwoodTreeBuilt = true;
   }
 
   static applyTrailerDressing(zone, world) {

@@ -1433,118 +1433,46 @@ export function paintAshlarBlocks(size = 512, metres = 2.8, cavern = false) {
 }
 
 // ---------------------------------------------------------------------------
-// 3. SANCTUARY DEEP WATER HAZARD — one whirlpool per 4 m tile
+// 3. SANCTUARY WATER BLOCK — clear shallow water over the submerged floor
 // ---------------------------------------------------------------------------
 /**
- * Dark churning hazard water. The centre of each tile holds a spiral whirlpool that the
- * material spins rigidly in its shader; the outer ring (r > 0.42 tile) is kept rotationally
- * even so the spin never shows a seam, and the corners are seamless periodic chop.
- * Returns color, normal, mask (G roughness) and emissive (arcane hazard glow) canvases.
+ * Takes the painted floor tile (so the lattice under the water lines up with the dry floor) and
+ * returns the tinted underwater albedo plus a small tileable ripple normal map that the water
+ * shader scrolls twice over itself. Caustics are drawn live in the shader.
  */
-export function paintHazardWater(size = 512) {
-  const W = size;
-  const color = makeCanvas(W, W);
-  const emissive = makeCanvas(W, W);
-  const mask = makeCanvas(W, W);
+export function paintClearWater(floorColor, rippleSize = 256) {
+  const W = floorColor.width;
+  const H = floorColor.height;
+  const color = makeCanvas(W, H);
   const cctx = color.getContext('2d', { willReadFrequently: true });
-  const ectx = emissive.getContext('2d', { willReadFrequently: true });
-  const mctx = mask.getContext('2d', { willReadFrequently: true });
-  const cImg = cctx.createImageData(W, W);
-  const eImg = ectx.createImageData(W, W);
-  const mImg = mctx.createImageData(W, W);
-  const h = new Float32Array(W * W);
-
-  const chop = fbm([
-    { n: periodicNoise(6, 6, 501), w: 0.5 },
-    { n: periodicNoise(14, 14, 502), w: 0.3 },
-    { n: periodicNoise(34, 34, 503), w: 0.2 },
-  ]);
-  const streak = periodicNoise(48, 48, 504);
-  const arms = 3;
-  const tight = 5.5;
-
-  for (let y = 0; y < W; y++) {
+  const src = floorColor.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H);
+  const out = cctx.createImageData(W, H);
+  const depth = periodicNoise(5, 5, 911);
+  for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
-      const u = x / W;
-      const v = y / W;
-      const dx = u - 0.5;
-      const dy = v - 0.5;
-      const r = Math.hypot(dx, dy);
-      const th = Math.atan2(dy, dx);
-      // Calm, rotationally even band where the shader's spin fades out (r 0.36-0.46), so the
-      // spinning vortex never shears or shows a seam against the still outer water.
-      const band = smooth(0.33, 0.37, r) * smooth(0.48, 0.45, r);
-      const n = chop(u, v) * (1 - band) + 0.42 * band;
-
-      // Spiral foam arms, strongest mid-radius, gone by r = 0.42 (rotationally even beyond)
-      const phase = th * arms + Math.log(r + 0.015) * tight + (n - 0.5) * 2.2;
-      const arm = Math.pow(Math.max(0, Math.sin(phase)), 6);
-      const spiralK = smooth(0.36, 0.26, r) * smooth(0.02, 0.09, r);
-      const fineStreak = Math.pow(Math.max(0, Math.sin(phase * 3.0 + streak(u, v) * 3)), 10) * 0.5;
-      const foamSpiral = clamp01((arm + fineStreak) * spiralK);
-      // Outer chop foam (periodic, seamless), faded inside the vortex
-      const outerK = smooth(0.3, 0.46, r);
-      const foamChop = clamp01((n - 0.66) * 3) * outerK;
-      const foam = Math.max(foamSpiral, foamChop * 0.8) * (1 - band);
-
-      // Funnel: the eye sinks and darkens
-      const eye = Math.exp(-(r * r) / 0.006);
-      const depthTone = 1 - eye * 0.85;
-
-      const br = 14 + n * 18;
-      const bg = 46 + n * 34;
-      const bb = 52 + n * 30;
       const i = (y * W + x) * 4;
-      cImg.data[i] = (br + foam * 140) * depthTone;
-      cImg.data[i + 1] = (bg + foam * 150) * depthTone;
-      cImg.data[i + 2] = (bb + foam * 140) * depthTone;
-      cImg.data[i + 3] = 255;
-
-      // Arcane hazard glow: faint along the spiral arms, a ring around the eye
-      const ring = Math.exp(-Math.pow((r - 0.07) / 0.025, 2));
-      const glow = clamp01(foamSpiral * 0.3 + ring * 0.8 + n * 0.05 * (1 - band));
-      eImg.data[i] = glow * 40;
-      eImg.data[i + 1] = glow * 230;
-      eImg.data[i + 2] = glow * 190;
-      eImg.data[i + 3] = 255;
-
-      mImg.data[i] = 255;
-      mImg.data[i + 1] = (0.1 + foam * 0.45) * 255;
-      mImg.data[i + 2] = 0;
-      mImg.data[i + 3] = 255;
-
-      h[y * W + x] = n * 0.35 + foam * 0.25 - eye * 0.6 * smooth(0.0, 0.2, 0.2 - r);
+      // Light absorbed by 0.25 m of clear water: reds fade first, a little teal scatter added
+      const d = 0.9 + depth(x / W, y / H) * 0.2;
+      out.data[i] = (src.data[i] * 0.5 + 8) * d;
+      out.data[i + 1] = (src.data[i + 1] * 0.74 + 26) * d;
+      out.data[i + 2] = (src.data[i + 2] * 0.8 + 34) * d;
+      out.data[i + 3] = 255;
     }
   }
-  cctx.putImageData(cImg, 0, 0);
-  ectx.putImageData(eImg, 0, 0);
-  mctx.putImageData(mImg, 0, 0);
-  const normal = normalCanvasFromHeight(h, W, W, 6.0);
-  return { color, normal, mask, emissive };
-}
+  cctx.putImageData(out, 0, 0);
 
-/** Soft drifting mist (white, alpha from periodic noise) for layers above hazard water. */
-export function paintMist(size = 256) {
-  const W = size;
-  const c = makeCanvas(W, W);
-  const ctx = c.getContext('2d', { willReadFrequently: true });
-  const img = ctx.createImageData(W, W);
-  const n = fbm([
-    { n: periodicNoise(4, 4, 801), w: 0.6 },
-    { n: periodicNoise(10, 10, 802), w: 0.4 },
+  const R = rippleSize;
+  const rip = fbm([
+    { n: periodicNoise(4, 4, 921), w: 0.55 },
+    { n: periodicNoise(9, 9, 922), w: 0.3 },
+    { n: periodicNoise(19, 19, 923), w: 0.15 },
   ]);
-  for (let y = 0; y < W; y++) {
-    for (let x = 0; x < W; x++) {
-      const a = smooth(0.42, 0.78, n(x / W, y / W));
-      const i = (y * W + x) * 4;
-      img.data[i] = 215;
-      img.data[i + 1] = 240;
-      img.data[i + 2] = 235;
-      img.data[i + 3] = a * 255;
-    }
+  const h = new Float32Array(R * R);
+  for (let y = 0; y < R; y++) {
+    for (let x = 0; x < R; x++) h[y * R + x] = rip(x / R, y / R);
   }
-  ctx.putImageData(img, 0, 0);
-  return c;
+  const normal = normalCanvasFromHeight(h, R, R, 3.0);
+  return { color, normal };
 }
 
 // ---------------------------------------------------------------------------

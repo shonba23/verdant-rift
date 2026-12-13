@@ -616,6 +616,8 @@ ZoneBuilder.registerZone(18, {
 
   buildForest(ctx) {
     ctx.forest({ w: 40, h: 19.0, d: 56, floorY: 0, hasFerns: true, treeCount: 38 });
+    // The Heartwood Tree: sacred landmark rising behind the north wall of the Heartwood hall
+    ctx.heartwoodTree(0, -0.65, -66, { scale: 1.3 });
     ctx.biomeProps('observatory', { w: 40, h: 19.0, d: 56, floorY: 0 });
     ctx.heroRays([
       { x: 0.0,   y: 10.6, z: -22.0, w: 8.6, h: 24.5, ry: 0.16,  rz: -0.22 },

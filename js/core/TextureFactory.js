@@ -5,8 +5,7 @@ import {
   paintSanctuaryMedallion,
   paintSanctuaryWall,
   paintAshlarBlocks,
-  paintHazardWater,
-  paintMist,
+  paintClearWater,
   paintMeadowTurf,
 } from './SanctuarySurfaces.js';
 
@@ -98,7 +97,8 @@ export class TextureFactory {
     this._textures = [];
     this._acidTextures = [];
     this._moonstoneMat = null;
-    this._swirlTime = { value: 0 };
+    this._waterTime = { value: 0 };
+    this._floorPaint = null;
     this._acidMat = null;
 
     this._buildAllMaterials();
@@ -170,10 +170,7 @@ export class TextureFactory {
       tex.offset.x = (tex.offset.x + safeDt * 0.045) % 1;
       tex.offset.y = (tex.offset.y + safeDt * 0.028) % 1;
     }
-    if (this._acidMat) {
-      this._acidMat.emissiveIntensity = 0.5 + Math.sin(elapsed * 2.2) * 0.14;
-    }
-    this._swirlTime.value = elapsed;
+    this._waterTime.value = elapsed;
   }
 
   setAnisotropy(level) {
@@ -233,10 +230,8 @@ export class TextureFactory {
     this._materials.set('forestGround', this._createForestGroundMaterial());
     this._materials.set('cube', this._createRunicRelicStoneMaterial());
     this._materials.set('torchFlame', this._createTorchFlameMaterial());
-    this._materials.set('hazardMist', this._createHazardMistMaterial(0));
-    this._materials.set('hazardMist2', this._createHazardMistMaterial(1));
     this._materials.set('meadowTurf', this._createMeadowTurfMaterial());
-    this._materials.set('rustIron', this._createRustIronMaterial());
+    this._materials.set('heartwoodGlow', this._createHeartwoodGlowMaterial());
     // Decorative-only buckets (door archways, sconces): same look, never collider-backed
     this._materials.set('archStone', this._materials.get('dark'));
     this._materials.set('archBronze', this._materials.get('trimMetal'));
@@ -376,7 +371,9 @@ export class TextureFactory {
 
   /** 4 m x 4 m weathered flagstone slab with the inlaid bronze octagonal rune lattice. */
   _createSanctuaryFloorMaterial() {
-    return this._surfaceMaterial(paintSanctuaryFloor(1024), { normalScale: 1.1 });
+    // Kept so the clear water can show the same lattice under its surface without repainting
+    this._floorPaint = paintSanctuaryFloor(1024);
+    return this._surfaceMaterial(this._floorPaint, { normalScale: 1.1 });
   }
 
   /** Bronze centre medallion decal laid on a room's central floor tile. */
@@ -894,63 +891,109 @@ export class TextureFactory {
    * vortex is spun rigidly around each tile centre in the shader (no texture winding), with
    * an arcane emissive glow that pulses in update().
    */
+  /**
+   * Sanctuary Water Block: clear shallow water over the submerged flagstone and bronze lattice.
+   * Used for every hazard pool (style 'acid'); the kill volume is unchanged, only the look.
+   * The shader scrolls two ripple normal layers, bends the floor under them a little and adds
+   * moving caustic light; all of it is continuous in world UVs, so 4 m tiles meet with no seams.
+   */
   _createAcidMireMaterial() {
-    const painted = paintHazardWater(512);
-    const mask = this._registerTexture(painted.mask, { colorSpace: THREE.NoColorSpace });
+    const floor = this._floorPaint || paintSanctuaryFloor(1024);
+    const painted = paintClearWater(floor.color, 256);
     const mat = new THREE.MeshStandardMaterial({
       map: this._registerTexture(painted.color, { colorSpace: THREE.SRGBColorSpace }),
       normalMap: this._registerTexture(painted.normal, { colorSpace: THREE.NoColorSpace }),
-      normalScale: new THREE.Vector2(1.2, 1.2),
-      roughnessMap: mask,
-      roughness: 1.0,
-      metalness: 0.05,
-      emissive: new THREE.Color(0x2ae0b8),
-      emissiveMap: this._registerTexture(painted.emissive, { colorSpace: THREE.SRGBColorSpace }),
-      emissiveIntensity: 0.5,
+      normalScale: new THREE.Vector2(0.35, 0.35),
+      roughness: 0.06,
+      metalness: 0.0,
+      emissive: new THREE.Color(0xbff6ff),
+      emissiveIntensity: 0.34,
     });
-    const swirlTime = this._swirlTime;
+    const waterTime = this._waterTime;
     mat.onBeforeCompile = (shader) => {
-      shader.uniforms.uSwirlTime = swirlTime;
+      shader.uniforms.uWaterTime = waterTime;
       shader.fragmentShader = shader.fragmentShader
-        .replace('void main() {', `uniform float uSwirlTime;
-vec2 vrSwirl(vec2 uv) {
-  vec2 cell = floor(uv);
-  vec2 f = uv - cell - 0.5;
-  float r = length(f);
-  // Per-tile variety: random start angle, speed and spin direction (mirrored vortex)
-  float h = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
-  float dir = h > 0.5 ? 1.0 : -1.0;
-  f.x *= dir;
-  float a = (-uSwirlTime * (0.6 + h * 0.7) + h * 6.2831) * smoothstep(0.44, 0.38, r);
-  float s = sin(a);
-  float c = cos(a);
-  return cell + 0.5 + mat2(c, s, -s, c) * f;
+        .replace('void main() {', `uniform float uWaterTime;
+float vrCausticLayer(vec2 p, float t) {
+  vec2 q = p + 0.9 * vec2(sin(p.y * 0.9 + t * 0.8), cos(p.x * 0.8 - t * 0.7));
+  float n = abs(sin(q.x) + sin(q.y) + 0.35 * sin(q.x * 1.7 - q.y * 1.3 + t));
+  return smoothstep(0.3, 0.0, n);
+}
+float vrCaustics(vec2 uv, float t) {
+  vec2 p = uv * 5.0;
+  float a = vrCausticLayer(p, t);
+  float b = vrCausticLayer(p * 1.37 + vec2(3.1, 1.7), t * 1.21 + 2.0);
+  return a * 0.45 + b * 0.35 + a * b * 0.9;
 }
 void main() {
-  vec2 vrUv = vrSwirl(vMapUv);`)
+  vec2 vrUv1 = vMapUv * 3.0 + uWaterTime * vec2(0.031, 0.019);
+  vec2 vrUv2 = vMapUv * 2.3 + uWaterTime * vec2(-0.023, 0.017);
+  vec3 vrRipple = texture2D(normalMap, vrUv1).xyz + texture2D(normalMap, vrUv2).xyz - 1.0;
+  vec2 vrUv = vMapUv + vrRipple.xy * 0.012;`)
         .replace('#include <map_fragment>', THREE.ShaderChunk.map_fragment.replace(/vMapUv/g, 'vrUv'))
-        .replace('#include <roughnessmap_fragment>', THREE.ShaderChunk.roughnessmap_fragment.replace(/vRoughnessMapUv/g, 'vrUv'))
-        .replace('#include <normal_fragment_maps>', THREE.ShaderChunk.normal_fragment_maps.replace(/vNormalMapUv/g, 'vrUv'))
-        .replace('#include <emissivemap_fragment>', THREE.ShaderChunk.emissivemap_fragment.replace(/vEmissiveMapUv/g, 'vrUv'));
+        .replace('#include <normal_fragment_maps>', THREE.ShaderChunk.normal_fragment_maps.replace(
+          'vec3 mapN = texture2D( normalMap, vNormalMapUv ).xyz * 2.0 - 1.0;',
+          'vec3 mapN = normalize(vrRipple);'
+        ))
+        .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+  totalEmissiveRadiance *= vrCaustics(vrUv, uWaterTime * 0.9);`);
     };
-    mat.customProgramCacheKey = () => 'vr-hazard-swirl';
+    mat.customProgramCacheKey = () => 'vr-clear-water';
     this._acidMat = mat;
     return mat;
   }
 
-  /** Drifting mist sheet over hazard water (two layers share the look, scroll separately). */
-  _createHazardMistMaterial(layer = 0) {
-    const tex = this._registerTexture(paintMist(256), { colorSpace: THREE.SRGBColorSpace });
-    this._acidTextures.push(tex);
-    if (layer === 1) tex.offset.set(0.37, 0.61);
+  /**
+   * Glowing heartwood core inside the Heartwood Tree's trunk split: molten amber heart fading
+   * to the lens edge, cyan sap veins running along it and a few faint rune marks.
+   */
+  _createHeartwoodGlowMaterial() {
+    const W = 128;
+    const H = 384;
+    const c = document.createElement('canvas');
+    c.width = W;
+    c.height = H;
+    const ctx = c.getContext('2d');
+    const rand = createSeededRandom(4471);
+    const g = ctx.createRadialGradient(W / 2, H * 0.52, 4, W / 2, H * 0.52, H * 0.5);
+    g.addColorStop(0, '#fff3c4');
+    g.addColorStop(0.25, '#ffb43c');
+    g.addColorStop(0.6, '#c8580e');
+    g.addColorStop(1, '#3a1606');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, W, H);
+    ctx.lineCap = 'round';
+    for (let k = 0; k < 4; k++) {
+      ctx.strokeStyle = k < 2 ? 'rgba(120,250,255,0.95)' : 'rgba(150,240,255,0.6)';
+      ctx.lineWidth = k < 2 ? 4 : 2;
+      ctx.beginPath();
+      let x = W * (0.3 + rand() * 0.4);
+      ctx.moveTo(x, H * 0.04);
+      for (let y = H * 0.04; y < H * 0.96; y += 16) {
+        x += (rand() - 0.5) * 14;
+        x = Math.min(W * 0.8, Math.max(W * 0.2, x));
+        ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(255,250,220,0.7)';
+    ctx.lineWidth = 2;
+    for (let r = 0; r < 5; r++) {
+      const cx = W * (0.35 + rand() * 0.3);
+      const cy = H * (0.3 + r * 0.1);
+      ctx.beginPath();
+      ctx.moveTo(cx - 6, cy - 7);
+      ctx.lineTo(cx, cy + 7);
+      ctx.lineTo(cx + 6, cy - 7);
+      if (rand() > 0.5) { ctx.moveTo(cx - 6, cy); ctx.lineTo(cx + 6, cy); }
+      ctx.stroke();
+    }
+    const map = this._registerTexture(c, { colorSpace: THREE.SRGBColorSpace, repeat: false });
     return new THREE.MeshBasicMaterial({
-      map: tex,
-      color: new THREE.Color(layer === 0 ? 0xbfeee2 : 0x9fe8d8),
-      transparent: true,
-      opacity: layer === 0 ? 0.32 : 0.22,
-      depthWrite: false,
+      map,
+      color: new THREE.Color(1.6, 1.4, 1.2),
       side: THREE.DoubleSide,
-      fog: true,
+      toneMapped: false,
     });
   }
 
@@ -961,11 +1004,6 @@ void main() {
     mat.metalness = 0.0;
     mat.metalnessMap = null;
     return mat;
-  }
-
-  /** Dark rusted iron for the submerged hazard spikes. */
-  _createRustIronMaterial() {
-    return new THREE.MeshStandardMaterial({ color: 0x4a3a30, roughness: 0.62, metalness: 0.55, flatShading: true });
   }
 
   _createCavernCrystalMaterial() {
