@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { COLORS, getActivePalette } from '../core/Constants.js';
 
 const SPARK_COUNT = 28;
+const MOTE_COUNT = 26;
 const DEFAULT_GOLD = 0xffcf58;
 const DEFAULT_EMERALD = COLORS.RIFT_A || 0x36ffa4;
 const DEFAULT_SOLAR = COLORS.RIFT_B || 0xffc648;
@@ -125,6 +126,9 @@ export class RiftHand {
     this._sparkPoints = null;
     this._sparkPosAttr = null;
     this._sparkData = [];
+    this._moteData = [];
+    this._motePoints = null;
+    this._motePosAttr = null;
     this._wristLight = null;
     this._dorsalMat = null;
 
@@ -853,8 +857,62 @@ export class RiftHand {
     this._customPivot = pivot;
     this._customModelAttached = true;
     this.proceduralPivot.visible = false;
-    if (this._wristBandGroup) this._wristBandGroup.visible = false;
+    // Keep the living magic on the sculpted gauntlet: the glowing rune band floats just outside
+    // the model's gold ring (same wrist centre, ring axis = rig Z), and motes orbit the hand.
+    if (this._wristBandGroup) {
+      this._wristBandGroup.visible = true;
+      this._wristBandGroup.position.fromArray(F.mount);
+      this._wristBandGroup.scale.set(1.15, 1.15, 0.62);
+    }
+    this._buildIdleMotes(pivot, F.mount);
     this.rig.add(pivot);
+  }
+
+  /** Gold/accent motes that spiral around the gauntlet from wrist to fingertips, idle included. */
+  _buildIdleMotes(parent, mount) {
+    if (this._motePoints) {
+      this._motePoints.parent?.remove(this._motePoints);
+      this._motePoints = null;
+    }
+    this._moteData.length = 0;
+    const positions = new Float32Array(MOTE_COUNT * 3);
+    const colors = new Float32Array(MOTE_COUNT * 3);
+    const gold = new THREE.Color(DEFAULT_GOLD);
+    const pale = new THREE.Color(0xfff4c8);
+    for (let i = 0; i < MOTE_COUNT; i++) {
+      this._moteData.push({
+        t: (i * 0.618034) % 1,
+        speed: 0.10 + (i % 7) * 0.018,
+        angle: (i * 2.39996) % (Math.PI * 2),
+        spin: (i % 2 ? 1 : -1) * (0.9 + (i % 5) * 0.22),
+        radius: 0.075 + (i % 6) * 0.011,
+        flicker: i * 1.7,
+      });
+      const c = (i % 3 === 0) ? pale : gold;
+      colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
+    }
+    const geo = this._trackGeo(new THREE.BufferGeometry());
+    const posAttr = new THREE.BufferAttribute(positions, 3);
+    posAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('position', posAttr);
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const mat = this._trackMat(new THREE.PointsMaterial({
+      map: this._sparkTex,
+      vertexColors: true,
+      size: 0.022,
+      transparent: true,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      sizeAttenuation: true,
+      toneMapped: false,
+    }));
+    const pts = new THREE.Points(geo, mat);
+    pts.frustumCulled = false;
+    pts.position.fromArray(mount);
+    parent.add(pts);
+    this._motePoints = pts;
+    this._motePosAttr = posAttr;
   }
 
   setPalette(palette) {
@@ -1029,7 +1087,18 @@ export class RiftHand {
     const spinBoost = 1.0 + cSmooth * 1.8 + this._castFlash * 3.0 + this._transitPulse * 3.5;
     if (this._wristBandTex && this._wristBandGroup) {
       this._wristBandTex.offset.x = (this._wristBandTex.offset.x + safeDt * 0.14 * spinBoost) % 1;
-      this._wristBandGroup.rotation.x = 0.32 + Math.sin(this._elapsed * 1.5) * 0.04 * motionScale;
+      if (this._customModelAttached) {
+        // Hover around the gauntlet ring with a slow precessing wobble so it reads as floating magic
+        this._wristBandGroup.rotation.set(
+          Math.sin(this._elapsed * 1.3) * 0.09 * motionScale,
+          Math.cos(this._elapsed * 1.1) * 0.07 * motionScale,
+          0
+        );
+        const bandPulse = 0.72 + 0.22 * Math.sin(this._elapsed * 2.6) + cSmooth * 0.25 + this._castFlash * 0.4;
+        if (this._wristBandMesh) this._wristBandMesh.material.opacity = Math.min(1, bandPulse);
+      } else {
+        this._wristBandGroup.rotation.x = 0.32 + Math.sin(this._elapsed * 1.5) * 0.04 * motionScale;
+      }
     }
 
     if (this._customModelAttached) {
@@ -1037,10 +1106,11 @@ export class RiftHand {
         this._customRingTex.offset.x = (this._customRingTex.offset.x + safeDt * 0.22 * spinBoost) % 1;
       }
       if (this._customArmorMat) {
-        this._customArmorMat.emissiveIntensity = 2.0 + (this._aimValid ? 0.4 : 0) + cSmooth * 0.7 + this._castFlash * 1.4;
+        const sigilBreath = 0.55 * (0.5 + 0.5 * Math.sin(this._elapsed * 2.1));
+        this._customArmorMat.emissiveIntensity = 1.7 + sigilBreath + (this._aimValid ? 0.4 : 0) + cSmooth * 0.7 + this._castFlash * 1.4;
       }
       if (this._customRingMat) {
-        this._customRingMat.emissiveIntensity = 1.2 + cSmooth * 1.0 + this._castFlash * 1.8 + this._transitPulse * 1.5;
+        this._customRingMat.emissiveIntensity = 1.2 + 0.35 * Math.sin(this._elapsed * 2.6 + 1.2) + cSmooth * 1.0 + this._castFlash * 1.8 + this._transitPulse * 1.5;
       }
     }
 
@@ -1051,16 +1121,19 @@ export class RiftHand {
 
     this._accentColor.lerp(this._targetAccent, Math.min(1, safeDt * 8.0));
     const activePower = Math.max(cSmooth, this._castFlash, this._transitPulse * 0.85);
+    // The sculpted gauntlet always carries a faint living charge in the palm
+    const idleCharge = this._customModelAttached ? 0.26 + 0.08 * Math.sin(this._elapsed * 3.1) : 0;
+    const orbPower = Math.max(activePower, idleCharge);
 
     // Cast orb & ring stay invisible at idle and ignite cleanly on cast/hold
     if (this._castOrb && this._castRing) {
-      const vis = activePower > 0.02;
+      const vis = orbPower > 0.02;
       this._castOrb.visible = vis;
-      this._castRing.visible = vis;
+      this._castRing.visible = activePower > 0.02;
       if (vis) {
         const pulse = 1.0 + Math.sin(this._elapsed * 7.0) * 0.12 + this._castFlash * 0.35;
-        this._castOrb.scale.setScalar((0.35 + activePower * 0.85) * pulse);
-        this._castOrb.material.opacity = activePower * 0.92;
+        this._castOrb.scale.setScalar((0.35 + orbPower * 0.85) * pulse);
+        this._castOrb.material.opacity = orbPower * 0.92;
         this._castRing.scale.setScalar(0.55 + activePower * 0.65 + this._castFlash * 0.2);
         this._castRing.material.opacity = activePower * 0.85;
         this._castRing.rotation.z -= safeDt * 2.4;
@@ -1091,7 +1164,7 @@ export class RiftHand {
     }
 
     if (this._sparkPoints && this._sparkPosAttr) {
-      const sparkAlpha = Math.max(0, Math.min(1, activePower * 0.92));
+      const sparkAlpha = Math.max(0, Math.min(1, Math.max(activePower * 0.92, idleCharge * 1.4)));
       this._sparkPoints.material.opacity = sparkAlpha;
       this._sparkPoints.visible = sparkAlpha > 0.02;
 
@@ -1110,6 +1183,26 @@ export class RiftHand {
         }
         this._sparkPosAttr.needsUpdate = true;
       }
+    }
+
+    if (this._motePoints && this._motePosAttr) {
+      const arr = this._motePosAttr.array;
+      const rate = (reducedMotion ? 0.35 : 1.0) * (1.0 + cSmooth * 1.6 + this._castFlash * 2.5 + this._transitPulse * 2.0);
+      for (let i = 0; i < MOTE_COUNT; i++) {
+        const m = this._moteData[i];
+        m.t += safeDt * m.speed * rate;
+        if (m.t >= 1) m.t -= 1;
+        m.angle += safeDt * m.spin * rate;
+        // Spiral from just behind the wrist (+Z) up past the knuckles (-Z), widening then tucking in
+        const along = m.t;
+        const r = m.radius * (0.85 + Math.sin(along * Math.PI) * 0.45) * (1.0 + cSmooth * 0.25);
+        arr[i * 3] = Math.cos(m.angle) * r;
+        arr[i * 3 + 1] = Math.sin(m.angle) * r + 0.02;
+        arr[i * 3 + 2] = 0.05 - along * 0.30;
+      }
+      this._motePosAttr.needsUpdate = true;
+      this._motePoints.material.opacity = Math.min(1, 0.7 + 0.15 * Math.sin(this._elapsed * 4.3) + cSmooth * 0.3);
+      this._motePoints.material.size = 0.020 + cSmooth * 0.006 + this._castFlash * 0.01;
     }
   }
 
@@ -1134,6 +1227,9 @@ export class RiftHand {
     this._ownedTex.length = 0;
     this._fingerPivots.length = 0;
     this._sparkData.length = 0;
+    this._moteData.length = 0;
+    this._motePoints = null;
+    this._motePosAttr = null;
     this._dorsalMat = null;
   }
 }
