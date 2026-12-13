@@ -312,6 +312,7 @@ export class PlayerController {
   }
 
   fireRift(color, world) {
+    this._lastCastColor = color;
     this.hand.triggerFire(color);
 
     if (!this.reducedMotion) {
@@ -883,6 +884,15 @@ export class PlayerController {
       if (this.input.interactPressed) {
         this.toggleInteract(world);
       }
+    }
+
+    // Glow in the colour of the rift you are about to cast: the missing one first (emerald, then
+    // solar), and once both are open, the one you cast last.
+    if (typeof this.hand.setChargeColor === 'function') {
+      const next = !world.primaryRift ? RIFT_COLOR.PRIMARY
+        : !world.secondaryRift ? RIFT_COLOR.SECONDARY
+          : (this._lastCastColor || RIFT_COLOR.PRIMARY);
+      this.hand.setChargeColor(next);
     }
 
     // Named fields: the old positional call landed in the wrong RiftHand.update slots (walking

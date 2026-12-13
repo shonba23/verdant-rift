@@ -20,10 +20,12 @@ export const CUSTOM_MODEL_FRAME = {
   mount: [0.0, -0.006, 0.068],
   // Relaxed "ready" hand low in the right corner, fingers reaching forward-left, forearm leaving
   // the frame (the old upright pose read like a frozen wave).
-  idlePos: [0.30, -0.25, -0.62],
-  idleRot: [0.55, -0.15, 1.15],
-  channelPos: [0.22, -0.15, -0.58],
-  channelRot: [0.85, -0.35, 0.90],
+  // Held out on the right like a real right hand: forearm rising from the lower-right corner,
+  // fingers forward and slightly in toward the crosshair.
+  idlePos: [0.39, -0.26, -0.62],
+  idleRot: [0.60, 0.00, 0.85],
+  channelPos: [0.31, -0.17, -0.60],
+  channelRot: [0.90, -0.20, 0.70],
 };
 
 /**
@@ -203,6 +205,13 @@ export class RiftHand {
     this._accentColor = new THREE.Color(this.activeColorHex);
     this._targetAccent = new THREE.Color(this.activeColorHex);
     this._tmpColor = new THREE.Color();
+    // Charge colour: the gauntlet glows in the colour of the rift it is about to cast
+    this._chargeColor = new THREE.Color(this.activeColorHex);
+    this._targetCharge = new THREE.Color(this.activeColorHex);
+    this._chargeKey = 'primary';
+    this._chargeSwap = 0;
+    this._tmpColor2 = new THREE.Color();
+    this._white = new THREE.Color(0xffffff);
 
     // Hero lower-right resting pose showing dorsal obsidian armor, gold sigil & tilted wrist rune band
     this._idlePos = new THREE.Vector3(0.25, -0.20, -0.46);
@@ -919,6 +928,24 @@ export class RiftHand {
       emissiveIntensity: 1.3,
     }));
     this._customArmorMat = armorMat;
+    // Rim aura: a fresnel glow along the gauntlet's silhouette in the charge colour, so the whole
+    // hand reads as alive with magic, not only the sigil.
+    this._rimUniforms = {
+      uRimColor: { value: new THREE.Color(DEFAULT_GOLD) },
+      uRimStrength: { value: 1.2 },
+    };
+    armorMat.onBeforeCompile = (shader) => {
+      shader.uniforms.uRimColor = this._rimUniforms.uRimColor;
+      shader.uniforms.uRimStrength = this._rimUniforms.uRimStrength;
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nuniform vec3 uRimColor;\nuniform float uRimStrength;')
+        .replace('#include <emissivemap_fragment>', [
+          '#include <emissivemap_fragment>',
+          'float vRim = 1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0);',
+          'totalEmissiveRadiance += uRimColor * pow(vRim, 4.0) * uRimStrength;',
+        ].join('\n'));
+    };
+    armorMat.customProgramCacheKey = () => 'riftHandRim';
     this._customRingMat = ringMat;
 
     for (let i = 0; i < meshes.length; i++) {
@@ -1074,6 +1101,19 @@ export class RiftHand {
     }
   }
 
+  /**
+   * Which rift the next cast will make ('green'/'yellow' or palette keys). The whole gauntlet
+   * (sigil, ring, rune band, motes, palm charge, light) shifts to that rift's colour.
+   */
+  setChargeColor(colorKey) {
+    const key = RiftHand._isSecondary(colorKey) ? 'secondary' : 'primary';
+    const pal = this._lastPalette || getActivePalette('default');
+    const hex = key === 'secondary' ? (pal.riftB || DEFAULT_SOLAR) : (pal.riftA || DEFAULT_EMERALD);
+    if (key !== this._chargeKey) this._chargeSwap = 1; // little flare when the colour changes
+    this._chargeKey = key;
+    this._targetCharge.setHex(hex);
+  }
+
   static _isSecondary(colorKey) {
     return colorKey === 'secondary' || colorKey === 'yellow' || colorKey === 'orange' || colorKey === 'B' || colorKey === 'solar';
   }
@@ -1081,6 +1121,8 @@ export class RiftHand {
   triggerCast(colorKey = 'primary') {
     this._castFlash = 1.0;
     this._resolveAccent(colorKey);
+    // The cast itself always flashes in its own colour
+    this._chargeColor.copy(this._targetAccent);
     this.playMove(RiftHand._isSecondary(colorKey) ? 'castSecondary' : 'castPrimary');
   }
 
@@ -1268,6 +1310,11 @@ export class RiftHand {
     const liveY = (this._swayY - this._stepJolt * 0.007 + this._fallLift - this._pushBack * 0.006
       + Math.sin(this._elapsed * 2.1) * 0.010 * this._aetherBlend) * ms;
     const liveZ = this._pushBack * 0.014 * ms;
+    // Never perfectly still: slow layered drift, like a real arm holding itself up
+    const e = this._elapsed;
+    const driftX = (Math.sin(e * 0.73) * 0.004 + Math.sin(e * 1.91 + 0.4) * 0.0015) * ms;
+    const driftY = (Math.sin(e * 0.57 + 1.1) * 0.004 + Math.sin(e * 2.3) * 0.001) * ms;
+    const driftR = (Math.sin(e * 0.49 + 2.0) * 0.035 + Math.sin(e * 1.37) * 0.012) * ms;
     const shakeAmt = Math.max(this._moveShake, this._fizzleShake * 0.6);
     const fizzleX = shakeAmt > 0.01 ? Math.sin(this._elapsed * 58.0) * 0.012 * shakeAmt * motionScale : 0;
     const fizzleR = shakeAmt > 0.01 ? Math.sin(this._elapsed * 47.0 + 1.3) * 0.06 * shakeAmt * motionScale : 0;
@@ -1275,15 +1322,15 @@ export class RiftHand {
     const mv = this._moveOut;
 
     this.rig.position.lerpVectors(this._idlePos, this._channelPos, cSmooth);
-    this.rig.position.x += bobX + fizzleX + liveX + mv[0] * motionScale;
-    this.rig.position.y += breatheY - bobY + liveY + mv[1] * motionScale;
+    this.rig.position.x += bobX + fizzleX + liveX + driftX + mv[0] * motionScale;
+    this.rig.position.y += breatheY - bobY + liveY + driftY + mv[1] * motionScale;
     this.rig.position.z += liveZ + mv[2] * motionScale;
 
     this.rig.rotation.set(
       this._idleRot.x + (this._channelRot.x - this._idleRot.x) * cSmooth + mv[3] * motionScale
         + breatheRot - this._swayY * 1.4 * ms + this._fallLift * 1.6 * ms,
-      this._idleRot.y + (this._channelRot.y - this._idleRot.y) * cSmooth + this._swayX * 2.2 * ms + mv[4] * motionScale,
-      this._idleRot.z + (this._channelRot.z - this._idleRot.z) * cSmooth - bobX * 1.2 + this._prismTwist * motionScale + mv[5] * motionScale + fizzleR
+      this._idleRot.y + (this._channelRot.y - this._idleRot.y) * cSmooth + this._swayX * 2.2 * ms + mv[4] * motionScale + driftR * 0.5,
+      this._idleRot.z + (this._channelRot.z - this._idleRot.z) * cSmooth - bobX * 1.2 + this._prismTwist * motionScale + mv[5] * motionScale + fizzleR + driftR
         + (this._strafeLean * 0.07 + this._swayX * 1.1 + Math.sin(this._elapsed * 1.6) * 0.05 * this._aetherBlend) * ms,
       'YXZ'
     );
@@ -1316,16 +1363,44 @@ export class RiftHand {
       }
     }
 
+    // ---- Charge colour & living glow ----
+    this._chargeColor.lerp(this._targetCharge, Math.min(1, safeDt * 5.0));
+    this._chargeSwap = Math.max(0, this._chargeSwap - safeDt * 2.5);
+    // Heartbeat: a soft double pulse every ~1.5 s, faster while channelling
+    const beatT = (this._elapsed * (0.68 + cSmooth * 0.4)) % 1;
+    const heart = Math.exp(-Math.pow((beatT - 0.08) / 0.05, 2)) + 0.6 * Math.exp(-Math.pow((beatT - 0.24) / 0.05, 2));
+    const glowBoost = heart * 0.6 + this._chargeSwap * 1.5;
+    const chargeMix = 0.78;
+    if (this._customArmorMat) {
+      this._customArmorMat.emissive.copy(this._goldColor).lerp(this._chargeColor, chargeMix);
+    }
+    if (this._rimUniforms) {
+      this._rimUniforms.uRimColor.value.copy(this._chargeColor);
+      this._rimUniforms.uRimStrength.value = 0.55 + glowBoost * 0.45 + cSmooth * 0.5 + this._castFlash * 1.6 + this._transitPulse * 1.0;
+    }
+    if (this._customRingMat) {
+      this._customRingMat.emissive.copy(this._goldColor).lerp(this._chargeColor, 0.55);
+    }
+    if (this._wristBandMesh) {
+      this._wristBandMesh.material.color.copy(this._goldColor).lerp(this._chargeColor, 0.7).multiplyScalar(2.0 + glowBoost * 0.6);
+    }
+    this._tmpColor2.copy(this._white).lerp(this._chargeColor, 0.65);
+    if (this._motePoints) this._motePoints.material.color.copy(this._tmpColor2).multiplyScalar(1.3);
+    if (this._castOrb) this._castOrb.material.color.copy(this._chargeColor).lerp(this._white, 0.35).multiplyScalar(2.4);
+    if (this._castRing) this._castRing.material.color.copy(this._chargeColor).multiplyScalar(2.0);
+    if (this._palmCircleDisc) this._palmCircleDisc.material.color.copy(this._chargeColor).lerp(this._goldColor, 0.25).multiplyScalar(2.2);
+    if (this._sparkPoints) this._sparkPoints.material.color.copy(this._chargeColor).lerp(this._white, 0.2).multiplyScalar(2.0);
+
     if (this._customModelAttached) {
       if (this._customRingTex) {
         this._customRingTex.offset.x = (this._customRingTex.offset.x + safeDt * 0.22 * spinBoost) % 1;
       }
       if (this._customArmorMat) {
         const sigilBreath = 0.55 * (0.5 + 0.5 * Math.sin(this._elapsed * 2.1));
-        this._customArmorMat.emissiveIntensity = 1.7 + sigilBreath + (this._aimValid ? 0.4 : 0) + cSmooth * 0.7 + this._castFlash * 1.4 + this._idleFlare * 1.3;
+        this._customArmorMat.emissiveIntensity = 2.7 + sigilBreath + glowBoost + (this._aimValid ? 0.6 : 0) + cSmooth * 0.9 + this._castFlash * 1.8 + this._idleFlare * 1.3;
       }
       if (this._customRingMat) {
-        this._customRingMat.emissiveIntensity = 1.2 + 0.35 * Math.sin(this._elapsed * 2.6 + 1.2) + cSmooth * 1.0 + this._castFlash * 1.8 + this._transitPulse * 1.5;
+        this._customRingMat.emissiveIntensity = 1.9 + 0.35 * Math.sin(this._elapsed * 2.6 + 1.2) + glowBoost * 0.8 + cSmooth * 1.0 + this._castFlash * 1.8 + this._transitPulse * 1.5;
       }
     }
 
@@ -1337,7 +1412,7 @@ export class RiftHand {
     this._accentColor.lerp(this._targetAccent, Math.min(1, safeDt * 8.0));
     const activePower = Math.max(cSmooth, this._castFlash, this._transitPulse * 0.85);
     // The sculpted gauntlet always carries a faint living charge in the palm
-    const idleCharge = this._customModelAttached ? 0.26 + 0.08 * Math.sin(this._elapsed * 3.1) : 0;
+    const idleCharge = this._customModelAttached ? 0.36 + 0.1 * Math.sin(this._elapsed * 3.1) + heart * 0.12 : 0;
     const orbPower = Math.max(activePower, idleCharge);
 
     // Cast orb & ring stay invisible at idle and ignite cleanly on cast/hold
@@ -1371,9 +1446,9 @@ export class RiftHand {
       // The sculpted gauntlet is metallic and close to this light: keep it a subtle gold rim so the
       // obsidian armor does not read as solid gold in dark zones.
       this._wristLight.intensity = this._customModelAttached
-        ? 0.35 + activePower * 0.9 + this._castFlash * 1.0 + hitJolt * 1.2
+        ? 0.7 + glowBoost * 0.5 + activePower * 1.1 + this._castFlash * 1.4 + hitJolt * 1.2
         : 1.05 + activePower * 1.6 + this._castFlash * 1.2 + hitJolt * 1.4;
-      this._tmpColor.copy(this._goldColor).lerp(this._accentColor, Math.max(this._castFlash * 0.35, this._transitPulse * 0.55));
+      this._tmpColor.copy(this._chargeColor).lerp(this._goldColor, 0.3);
       if (hitJolt > 0.02) this._tmpColor.lerp(this._damageColor, Math.min(1, hitJolt * 0.85));
       this._wristLight.color.copy(this._tmpColor);
     }
