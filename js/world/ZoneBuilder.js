@@ -28,7 +28,8 @@ const AUDIT_LIMITS = Object.freeze({
 const WORLD_TILED_STYLES = Object.freeze({
   white: 2.8,
   dark: 2.8,
-  floor: 2.8,
+  floor: 4.0, // one Sanctuary Floor Tile per 4 m grid cell
+  sanctuaryWall: 4.0,
   cavernRock: 2.8,
   acid: 3.8,
   glass: 3.0,
@@ -37,6 +38,13 @@ const WORLD_TILED_STYLES = Object.freeze({
   baseboard: 2.6,
   pillarStone: 2.8,
 });
+
+/** Sanctuary Wall Panel texture footprint (metres): 4 m wide, painted for two 6 m storeys. */
+const WALL_PANEL_W = 4.0;
+const WALL_PANEL_H = 12.0;
+/** Door archway frame dimensions (visual only; never collider-backed). */
+const ARCH_JAMB_W = 0.5;
+const ARCH_PROTRUDE = 0.12;
 
 // =============================================================================
 // NaN-SAFE GPU ATMOSPHERE SHADERS (Zero CPU Per-Frame Loops, Clean Zone Disposal)
@@ -449,6 +457,7 @@ export class ZoneBuilder {
     const spec = this._getSpec(zoneIndex);
     const ctx = this._makeCtx(zone, world);
     if (typeof spec.buildEntities === 'function') spec.buildEntities(ctx);
+    this.placeWallTorches(zone, world);
   }
 
   static buildStageForest(zoneIndex, zone, world) {
@@ -500,7 +509,9 @@ export class ZoneBuilder {
 
     const geo = new THREE.BoxGeometry(sx, sy, sz);
     const tileScale = WORLD_TILED_STYLES[style];
-    if (tileScale) {
+    if (style === 'sanctuaryWall' && opts.panelUV) {
+      this._applyPanelUVs(geo, cx, cy, cz, opts.panelUV);
+    } else if (tileScale) {
       world.textures.applyBoxUVs(geo, sx, sy, sz, tileScale);
     }
 
@@ -542,6 +553,283 @@ export class ZoneBuilder {
 
     this._queueStaticGeometry(zone, style, geo, castShadow, receiveShadow, colEntry);
     return colEntry;
+  }
+
+  /**
+   * World-anchored UVs for Sanctuary Wall Panel boxes: U runs 4 m per panel along the wall
+   * (centred on `panel.center`, so every segment of a wall with openings lines up), V runs
+   * 12 m per repeat upward from `panel.y0` (the floor), so the plinth sits on the floor.
+   * @param {{axis:'x'|'z', center:number, y0:number}} panel
+   */
+  static _applyPanelUVs(geo, cx, cy, cz, panel) {
+    const pos = geo.attributes.position;
+    const nor = geo.attributes.normal;
+    const uv = geo.attributes.uv;
+    const alongX = panel.axis === 'x';
+    for (let i = 0; i < pos.count; i++) {
+      const px = pos.getX(i) + cx;
+      const py = pos.getY(i) + cy;
+      const pz = pos.getZ(i) + cz;
+      const nx = nor.getX(i);
+      const ny = nor.getY(i);
+      const nz = nor.getZ(i);
+      const along = alongX ? px : pz;
+      const across = alongX ? pz : px;
+      let u;
+      let v;
+      if (Math.abs(ny) > 0.5) {
+        u = (along - panel.center) / WALL_PANEL_W + 0.5;
+        v = across / WALL_PANEL_W;
+      } else if (alongX ? Math.abs(nx) > 0.5 : Math.abs(nz) > 0.5) {
+        // End caps (door reveals): read as pilaster blocks
+        u = (across - (alongX ? cz : cx)) / WALL_PANEL_W;
+        v = (py - panel.y0) / WALL_PANEL_H;
+      } else {
+        // Keep the panel reading left-to-right from whichever side it is seen
+        const sign = alongX ? (nz < 0 ? -1 : 1) : (nx > 0 ? -1 : 1);
+        u = (sign * (along - panel.center)) / WALL_PANEL_W + 0.5;
+        v = (py - panel.y0) / WALL_PANEL_H;
+      }
+      uv.setXY(i, u, v);
+    }
+    uv.needsUpdate = true;
+  }
+
+  /** Extruded annulus sector (voussoir) in the XY plane, centred on depth. */
+  static _voussoirGeometry(r0, r1, a0, a1, depth) {
+    const shape = new THREE.Shape();
+    shape.moveTo(Math.cos(a0) * r1, Math.sin(a0) * r1);
+    shape.absarc(0, 0, r1, a0, a1, false);
+    shape.lineTo(Math.cos(a1) * r0, Math.sin(a1) * r0);
+    shape.absarc(0, 0, r0, a1, a0, true);
+    shape.closePath();
+    const g = new THREE.ExtrudeGeometry(shape, { depth, bevelEnabled: false, curveSegments: 4 });
+    g.translate(0, 0, -depth * 0.5);
+    const uv = g.attributes.uv;
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) / 2.8, uv.getY(i) / 2.8);
+    uv.needsUpdate = true;
+    return g;
+  }
+
+  /**
+   * Sanctuary archway around a doorway opening: stone jambs, bronze imposts, a voussoir arch
+   * with a bronze keystone and inner band, plus a pair of wall torches. Purely visual: the
+   * pieces sit outside the opening and go into buckets that never carry colliders, so
+   * movement, rifts and laser beams behave exactly as before.
+   *
+   * o.axis 'x'|'z' (direction the wall runs), o.along (opening centre along the wall),
+   * o.line (wall centre line), o.y0 (sill Y), o.w / o.h (opening size), o.thick, o.top (wall top Y),
+   * o.minAlong / o.maxAlong (wall extent along its axis). All world space.
+   */
+  static _buildDoorArch(zone, world, o) {
+    const alongX = o.axis === 'x';
+    const depth = o.thick + ARCH_PROTRUDE * 2;
+    const jw = ARCH_JAMB_W;
+    const place = (geo, a, y, style) => {
+      if (alongX) geo.translate(a, y, o.line);
+      else {
+        geo.rotateY(-Math.PI * 0.5);
+        geo.translate(o.line, y, a);
+      }
+      this._queueStaticGeometry(zone, style, geo, false, true);
+    };
+    const minA = o.minAlong ?? -Infinity;
+    const maxA = o.maxAlong ?? Infinity;
+    const hasLeft = o.along - o.w * 0.5 - jw >= minA - 0.01;
+    const hasRight = o.along + o.w * 0.5 + jw <= maxA + 0.01;
+
+    // Jambs + bronze impost caps + bronze foot bands
+    for (const side of [-1, 1]) {
+      if ((side < 0 && !hasLeft) || (side > 0 && !hasRight)) continue;
+      const a = o.along + side * (o.w * 0.5 + jw * 0.5);
+      const jamb = new THREE.BoxGeometry(jw, o.h, depth);
+      world.textures.applyBoxUVs(jamb, jw, o.h, depth, 2.8);
+      place(jamb, a, o.y0 + o.h * 0.5, 'archStone');
+      const imp = new THREE.BoxGeometry(jw + 0.14, 0.16, depth + 0.08);
+      world.textures.applyBoxUVs(imp, jw + 0.14, 0.16, depth + 0.08, 2.6);
+      place(imp, a, o.y0 + o.h + 0.08, 'archBronze');
+      const foot = new THREE.BoxGeometry(jw + 0.06, 0.12, depth + 0.04);
+      world.textures.applyBoxUVs(foot, jw + 0.06, 0.12, depth + 0.04, 2.6);
+      place(foot, a, o.y0 + 0.42, 'archBronze');
+    }
+
+    // Torch sconces either side of the archway (resolved once entities exist, see placeWallTorches)
+    const ty = o.y0 + Math.min(2.5, o.h * 0.62);
+    for (const side of [-1, 1]) {
+      const a = o.along + side * (o.w * 0.5 + jw + 0.45);
+      if (a < minA + 0.4 || a > maxA - 0.4) continue;
+      for (const face of [-1, 1]) {
+        this._queueTorch(zone, alongX, a, ty, o.line + face * o.thick * 0.5, face);
+      }
+    }
+
+    // Arch: springs from the impost tops, squashed if the wall is too low for a full half-circle
+    const spring = o.y0 + o.h + 0.16;
+    const ri = o.w * 0.5;
+    const band = 0.09;
+    const ro = ri + jw;
+    const room = o.top - spring - 0.12;
+    if (!hasLeft || !hasRight || room < 0.3) return;
+    const sy = Math.min(1, room / (ro + 0.14));
+    if (sy < 0.32) {
+      const lintelH = Math.min(0.55, room);
+      const lintel = new THREE.BoxGeometry(o.w + jw * 2, lintelH, depth);
+      world.textures.applyBoxUVs(lintel, o.w + jw * 2, lintelH, depth, 2.8);
+      place(lintel, o.along, spring + lintelH * 0.5, 'archStone');
+      return;
+    }
+    const finish = (g) => {
+      g.scale(1, sy, 1);
+      g.translate(0, spring, 0);
+      return g;
+    };
+    place(finish(this._voussoirGeometry(ri, ri + band, 0, Math.PI, depth + 0.04)), o.along, 0, 'archBronze');
+    // voussoirs with thin joints, odd count so a bronze keystone crowns the arch
+    const n = ro > 2.6 ? 13 : ro > 1.8 ? 11 : 9;
+    const gap = 0.012;
+    for (let i = 0; i < n; i++) {
+      const a0 = (i / n) * Math.PI + gap;
+      const a1 = ((i + 1) / n) * Math.PI - gap;
+      const isKey = i === (n - 1) / 2;
+      const g = finish(this._voussoirGeometry(ri + band, ro + (isKey ? 0.14 : 0), a0, a1, depth + (isKey ? 0.1 : 0)));
+      place(g, o.along, 0, isKey ? 'archBronze' : 'archStone');
+    }
+  }
+
+  static _queueTorch(zone, alongX, along, y, faceCoord, faceSign) {
+    zone._torchCandidates = zone._torchCandidates || [];
+    zone._torchCandidates.push({ alongX, along, y, faceCoord, faceSign });
+  }
+
+  /**
+   * Builds the queued wall torches after the zone's entities exist, skipping any sconce that
+   * would clip a collider or sit right next to a puzzle entity. One merged bronze mesh + one
+   * merged flame mesh per zone and no lights, so the frame cost is two draw calls.
+   */
+  static placeWallTorches(zone, world) {
+    const list = zone._torchCandidates;
+    zone._torchCandidates = null;
+    if (!list || list.length === 0) return;
+
+    const entityPositions = [];
+    for (const key of Object.keys(zone)) {
+      if (key === 'lanterns') continue;
+      const arr = zone[key];
+      if (!Array.isArray(arr)) continue;
+      for (let i = 0; i < arr.length; i++) {
+        const e = arr[i];
+        if (e && e.position && e.position.isVector3) entityPositions.push(e.position);
+      }
+    }
+    const colliders = world.physics._allColliders ? world.physics._allColliders() : (world.physics.colliders || []);
+
+    const bronzeGeos = [];
+    const flameGeos = [];
+    const test = new THREE.Box3();
+    let placed = 0;
+    for (const t of list) {
+      // footprint of the sconce in front of the wall face
+      const out0 = t.faceCoord + t.faceSign * 0.03;
+      const out1 = t.faceCoord + t.faceSign * 0.52;
+      const lo = Math.min(out0, out1);
+      const hi = Math.max(out0, out1);
+      if (t.alongX) {
+        test.min.set(t.along - 0.22, t.y - 0.35, lo);
+        test.max.set(t.along + 0.22, t.y + 0.5, hi);
+      } else {
+        test.min.set(lo, t.y - 0.35, t.along - 0.22);
+        test.max.set(hi, t.y + 0.5, t.along + 0.22);
+      }
+
+      let blocked = false;
+      for (let i = 0; i < colliders.length && !blocked; i++) {
+        const c = colliders[i];
+        if (!c || !c.box || (c.zoneId != null && c.zoneId !== zone.zoneId)) continue;
+        if (c.box.intersectsBox(test)) blocked = true;
+      }
+      for (let i = 0; i < entityPositions.length && !blocked; i++) {
+        const p = entityPositions[i];
+        const da = t.alongX ? p.x - t.along : p.z - t.along;
+        const dn = t.alongX ? p.z - t.faceCoord : p.x - t.faceCoord;
+        if (Math.abs(da) < 0.9 && Math.abs(dn) < 1.4 && p.y < t.y + 1.0 && p.y > t.y - 3.2) blocked = true;
+      }
+      if (blocked) continue;
+
+      const parts = [];
+      const plate = new THREE.BoxGeometry(0.16, 0.46, 0.05);
+      plate.translate(0, 0, 0.025);
+      parts.push(plate);
+      const arm = new THREE.BoxGeometry(0.06, 0.06, 0.26);
+      arm.translate(0, -0.06, 0.15);
+      parts.push(arm);
+      const strut = new THREE.BoxGeometry(0.04, 0.2, 0.04);
+      strut.rotateX(-0.75);
+      strut.translate(0, -0.16, 0.12);
+      parts.push(strut);
+      const cup = new THREE.CylinderGeometry(0.11, 0.06, 0.16, 8, 1, false);
+      cup.translate(0, 0.04, 0.3);
+      parts.push(cup);
+      const flame = new THREE.ConeGeometry(0.075, 0.26, 6);
+      flame.translate(0, 0.24, 0.3);
+      const core = new THREE.ConeGeometry(0.045, 0.16, 6);
+      core.translate(0, 0.17, 0.3);
+
+      const orient = (g) => {
+        const out = g.index ? g.toNonIndexed() : g;
+        if (out.attributes.uv) out.deleteAttribute('uv');
+        out.scale(1.45, 1.45, 1.45);
+        // local +Z points away from the wall face
+        if (t.alongX) {
+          if (t.faceSign < 0) out.rotateY(Math.PI);
+          out.translate(t.along, t.y, t.faceCoord);
+        } else {
+          out.rotateY(t.faceSign > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
+          out.translate(t.faceCoord, t.y, t.along);
+        }
+        return out;
+      };
+      for (const g of parts) bronzeGeos.push(orient(g));
+      // Flame gradient: ember orange at the cup, hot yellow-white at the tip
+      for (const [g, base, tip] of [[flame, [1.0, 0.32, 0.06], [1.0, 0.78, 0.3]], [core, [1.0, 0.7, 0.25], [1.0, 0.96, 0.75]]]) {
+        g.computeBoundingBox();
+        const p = g.attributes.position;
+        const col = new Float32Array(p.count * 3);
+        const y0 = g.boundingBox.min.y;
+        const span = Math.max(1e-4, g.boundingBox.max.y - y0);
+        for (let i = 0; i < p.count; i++) {
+          const k = (p.getY(i) - y0) / span;
+          for (let c = 0; c < 3; c++) col[i * 3 + c] = base[c] + (tip[c] - base[c]) * k;
+        }
+        g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      }
+      flameGeos.push(orient(flame), orient(core));
+      placed++;
+    }
+    zone.wallTorchCount = placed;
+    if (placed === 0) return;
+    const bronze = new THREE.Mesh(mergeGeometries(bronzeGeos, false), world.textures.get('archBronze'));
+    bronze.receiveShadow = true;
+    const flames = new THREE.Mesh(mergeGeometries(flameGeos, false), world.textures.get('torchFlame'));
+    for (const m of [bronze, flames]) {
+      m.userData.riftable = false;
+      m.userData.portalable = false;
+      m.userData.zoneId = zone.zoneId;
+      m.userData.decorative = true;
+      zone.group.add(m);
+    }
+  }
+
+  /**
+   * Queues sconces along a plain wall run (every ~8 m on the 4 m panel grid, between pilasters).
+   */
+  static _queueWallRunTorches(zone, alongX, from, to, center, y, faceCoord, faceSign) {
+    const lo = Math.min(from, to) + 2.0;
+    const hi = Math.max(from, to) - 2.0;
+    // pilasters sit at center +/- 2 + 4k; put torches on alternate pilasters
+    const k0 = Math.ceil((lo - center - 2) / 8);
+    for (let k = k0; center + 2 + k * 8 <= hi; k++) {
+      this._queueTorch(zone, alongX, center + 2 + k * 8, y, faceCoord, faceSign);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -686,8 +974,12 @@ export class ZoneBuilder {
 
   static buildDividerWall(zone, world, x, y, z, span, height, thickness = 0.6, opts = {}) {
     const axis = opts.axis || 'z';
-    const style = opts.style || 'dark';
+    // Room-dividing masonry walls take the Sanctuary Wall Panel; low partitions stay ashlar
+    const isRoomWall = height >= 4.0 && thickness >= 0.5;
+    const style = !opts.style || (opts.style === 'dark' && isRoomWall) ? 'sanctuaryWall' : opts.style;
     const openings = [];
+    // axis 'z' walls run along X (they face +/-Z)
+    const panelUV = { axis: axis === 'z' ? 'x' : 'z', center: axis === 'z' ? x : z, y0: y };
 
     if (opts.arch) {
       openings.push({
@@ -722,9 +1014,9 @@ export class ZoneBuilder {
       const thick = segStyle === 'glass' ? Math.min(0.2, thickness) : thickness;
 
       if (axis === 'z') {
-        this.addBox(zone, world, x + midOff, midY, z, segW, segH, thick, segStyle);
+        this.addBox(zone, world, x + midOff, midY, z, segW, segH, thick, segStyle, { panelUV });
       } else {
-        this.addBox(zone, world, x, midY, z + midOff, thick, segH, segW, segStyle);
+        this.addBox(zone, world, x, midY, z + midOff, thick, segH, segW, segStyle, { panelUV });
       }
     };
 
@@ -755,6 +1047,20 @@ export class ZoneBuilder {
       }
       if (opTop < height - 0.08) {
         placeSegment(opL, opR, opTop, height, style);
+      }
+      if (op.kind !== 'window' && style === 'sanctuaryWall' && opR - opL > 0.6) {
+        this._buildDoorArch(zone, world, {
+          axis: axis === 'z' ? 'x' : 'z',
+          along: (axis === 'z' ? x : z) + (opL + opR) * 0.5,
+          line: axis === 'z' ? z : x,
+          y0: y + opBot,
+          w: opR - opL,
+          h: opTop - opBot,
+          thick: thickness,
+          top: y + height,
+          minAlong: (axis === 'z' ? x : z) - span * 0.5,
+          maxAlong: (axis === 'z' ? x : z) + span * 0.5,
+        });
       }
       if (op.kind === 'window') {
         placeSegment(opL, opR, opBot, opTop, 'glass');
@@ -871,9 +1177,16 @@ export class ZoneBuilder {
     const wallT = 0.6;
     const totalH = h - floorY;
     const midY = floorY + totalH * 0.5;
+    const shellOpts = { isShell: true, panelUV: { axis: 'x', center: ox, y0: oy + floorY } };
+    const isSanctuary = wallStyle === 'sanctuaryWall';
+    // Inner face of this end wall (south wall at localZ 0 faces -Z, north wall faces +Z)
+    const innerFace = localZ < -0.01 ? 1 : -1;
 
     if (!arch) {
-      this.addBox(zone, world, ox, oy + midY, oz + localZ, w + wallT * 2, totalH, wallT, wallStyle, { isShell: true });
+      this.addBox(zone, world, ox, oy + midY, oz + localZ, w + wallT * 2, totalH, wallT, wallStyle, shellOpts);
+      if (isSanctuary) {
+        this._queueWallRunTorches(zone, true, ox - w * 0.5, ox + w * 0.5, ox, oy + floorY + 2.6, oz + localZ + innerFace * wallT * 0.5, innerFace);
+      }
       return;
     }
 
@@ -889,24 +1202,56 @@ export class ZoneBuilder {
 
     const leftW = openL - minX;
     if (leftW > 0.1) {
-      this.addBox(zone, world, ox + minX + leftW * 0.5, oy + midY, oz + localZ, leftW, totalH, wallT, wallStyle, { isShell: true });
+      this.addBox(zone, world, ox + minX + leftW * 0.5, oy + midY, oz + localZ, leftW, totalH, wallT, wallStyle, shellOpts);
     }
 
     const rightW = maxX - openR;
     if (rightW > 0.1) {
-      this.addBox(zone, world, ox + openR + rightW * 0.5, oy + midY, oz + localZ, rightW, totalH, wallT, wallStyle, { isShell: true });
+      this.addBox(zone, world, ox + openR + rightW * 0.5, oy + midY, oz + localZ, rightW, totalH, wallT, wallStyle, shellOpts);
     }
 
     const lowerH = ay - floorY;
     if (lowerH > 0.1) {
-      this.addBox(zone, world, ox + ax, oy + floorY + lowerH * 0.5, oz + localZ, aw, lowerH, wallT, wallStyle, { isShell: true });
+      this.addBox(zone, world, ox + ax, oy + floorY + lowerH * 0.5, oz + localZ, aw, lowerH, wallT, wallStyle, shellOpts);
     }
 
     const topStart = ay + ah;
     const upperH = h - topStart;
     if (upperH > 0.1) {
-      this.addBox(zone, world, ox + ax, oy + topStart + upperH * 0.5, oz + localZ, aw, upperH, wallT, wallStyle, { isShell: true });
+      this.addBox(zone, world, ox + ax, oy + topStart + upperH * 0.5, oz + localZ, aw, upperH, wallT, wallStyle, shellOpts);
     }
+
+    if (isSanctuary) {
+      this._buildDoorArch(zone, world, {
+        axis: 'x',
+        along: ox + ax,
+        line: oz + localZ,
+        y0: oy + ay,
+        w: aw,
+        h: ah,
+        thick: wallT,
+        top: oy + h,
+        minAlong: ox + minX,
+        maxAlong: ox + maxX,
+      });
+    }
+  }
+
+  /**
+   * Bronze centre medallion decal on the room's central floor tile (the floor texture puts a
+   * tile centre at the floor box centre). Visual only: not a collider, not a raycast target.
+   */
+  static _addFloorMedallion(zone, world, x, y, z) {
+    const mat = world.textures.get('floorMedallion');
+    if (!mat || mat === world.textures.get('dark')) return;
+    const geo = new THREE.PlaneGeometry(2.2, 2.2);
+    geo.rotateX(-Math.PI * 0.5);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(x, y + 0.004, z);
+    mesh.receiveShadow = true;
+    mesh.userData.decorative = true;
+    mesh.userData.zoneId = zone.zoneId;
+    zone.group.add(mesh);
   }
 
   static buildOpenShell(zone, world, cfg) {
@@ -931,7 +1276,7 @@ export class ZoneBuilder {
     const totalH = h - floorY;
     const midY = floorY + totalH * 0.5;
     const midZ = -d * 0.5;
-    const wallStyle = enclosedCavern ? 'cavernRock' : 'dark';
+    const wallStyle = enclosedCavern ? 'cavernRock' : 'sanctuaryWall';
 
     if (enclosedCavern) {
       this.addBox(zone, world, ox, oy + h + 0.55, oz + midZ, w + 2.4, 1.1, d + 2.0, 'cavernRock', { isShell: true });
@@ -954,8 +1299,14 @@ export class ZoneBuilder {
 
     if (!openSides) {
       const sideSpan = Math.max(0.5, d - wallT);
-      this.addBox(zone, world, ox - w * 0.5 - wallT * 0.5, oy + midY, oz + midZ, wallT, totalH, sideSpan, wallStyle, { isShell: true });
-      this.addBox(zone, world, ox + w * 0.5 + wallT * 0.5, oy + midY, oz + midZ, wallT, totalH, sideSpan, wallStyle, { isShell: true });
+      const sideOpts = { isShell: true, panelUV: { axis: 'z', center: oz + midZ, y0: oy + floorY } };
+      this.addBox(zone, world, ox - w * 0.5 - wallT * 0.5, oy + midY, oz + midZ, wallT, totalH, sideSpan, wallStyle, sideOpts);
+      this.addBox(zone, world, ox + w * 0.5 + wallT * 0.5, oy + midY, oz + midZ, wallT, totalH, sideSpan, wallStyle, sideOpts);
+      if (wallStyle === 'sanctuaryWall') {
+        for (const side of [-1, 1]) {
+          this._queueWallRunTorches(zone, false, oz, oz - d, oz + midZ, oy + floorY + 2.6, ox + side * w * 0.5, -side);
+        }
+      }
     }
 
     this._buildArchWallZ(zone, world, ox, oy, oz, w, h, 0, southArch, floorY, wallStyle);
@@ -963,6 +1314,7 @@ export class ZoneBuilder {
 
     if (floorStyle) {
       this.addBox(zone, world, ox, oy + floorY - 0.5, oz + midZ, w + wallT * 2, 1.0, d + wallT, floorStyle, { isShell: true });
+      if (floorStyle === 'floor') this._addFloorMedallion(zone, world, ox, oy + floorY, oz + midZ);
     }
 
     const trimMat = world.textures.get('trimMetal');
