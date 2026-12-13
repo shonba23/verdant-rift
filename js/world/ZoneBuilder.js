@@ -463,6 +463,7 @@ export class ZoneBuilder {
     const ctx = this._makeCtx(zone, world);
     if (typeof spec.buildEntities === 'function') spec.buildEntities(ctx);
     this.placeWallTorches(zone, world);
+    this.placeLanternBollards(zone, world);
     this.placeHazardWaterDecor(zone, world);
     this.placeGrassBeds(zone, world);
   }
@@ -872,6 +873,17 @@ export class ZoneBuilder {
       }
     }
 
+    // Lantern bollards flanking the doorway on both faces
+    for (const side of [-1, 1]) {
+      const a = o.along + side * (o.w * 0.5 + jw + 0.75);
+      if (a < minA + 0.4 || a > maxA - 0.4) continue;
+      for (const face of [-1, 1]) {
+        const n = o.line + face * (o.thick * 0.5 + 0.6);
+        if (alongX) this._queueBollard(zone, a, o.y0, n);
+        else this._queueBollard(zone, n, o.y0, a);
+      }
+    }
+
     // Arch: springs from the impost tops, squashed if the wall is too low for a full half-circle
     const spring = o.y0 + o.h + 0.16;
     const ri = o.w * 0.5;
@@ -905,6 +917,102 @@ export class ZoneBuilder {
     }
   }
 
+  static _queueBollard(zone, x, y, z) {
+    zone._bollardCandidates = zone._bollardCandidates || [];
+    zone._bollardCandidates.push({ x, y, z });
+  }
+
+  /**
+   * Lantern Bollards (shon's sheet): 1.15 m floor path lights with an octagonal stone foot,
+   * rune-carved tapered stone post, bronze bands, a cage lantern with a warm amber crystal and
+   * a conical bronze cap. Decor only (no collider); a bollard is skipped if anything solid or
+   * any puzzle entity is within reach of it, so it never hides or crowds gameplay.
+   */
+  static placeLanternBollards(zone, world) {
+    const list = zone._bollardCandidates;
+    zone._bollardCandidates = null;
+    if (!list || list.length === 0) return;
+    const colliders = this._zoneColliders(zone, world);
+    const entities = this._zoneEntityPositions(zone);
+    const stoneGeos = [];
+    const bronzeGeos = [];
+    const glowGeos = [];
+    const test = new THREE.Box3();
+    let placed = 0;
+    const cyl = (list2, rt, rb, h, y, seg, x, z, by) => {
+      const g = new THREE.CylinderGeometry(rt, rb, h, seg);
+      g.translate(x, by + y + h * 0.5, z);
+      list2.push(g.index ? g.toNonIndexed() : g);
+    };
+    for (const b of list) {
+      test.min.set(b.x - 0.3, b.y + 0.06, b.z - 0.3);
+      test.max.set(b.x + 0.3, b.y + 1.2, b.z + 0.3);
+      let blocked = false;
+      for (let i = 0; i < colliders.length && !blocked; i++) {
+        if (colliders[i].box.intersectsBox(test)) blocked = true;
+      }
+      for (let i = 0; i < entities.length && !blocked; i++) {
+        const p = entities[i];
+        if (Math.abs(p.x - b.x) < 1.1 && Math.abs(p.z - b.z) < 1.1 && p.y > b.y - 1 && p.y < b.y + 2.5) blocked = true;
+      }
+      if (blocked) continue;
+      // standing on something? (floor top within 0.15 m below the foot)
+      let grounded = false;
+      for (let i = 0; i < colliders.length && !grounded; i++) {
+        const c = colliders[i].box;
+        if (colliders[i].isHazard) continue;
+        if (b.x > c.min.x && b.x < c.max.x && b.z > c.min.z && b.z < c.max.z && Math.abs(c.max.y - b.y) < 0.15) grounded = true;
+      }
+      if (!grounded) continue;
+      const { x, y, z } = b;
+      cyl(stoneGeos, 0.19, 0.22, 0.1, 0, 8, x, z, y);
+      cyl(bronzeGeos, 0.165, 0.185, 0.1, 0.1, 8, x, z, y);
+      cyl(stoneGeos, 0.105, 0.145, 0.48, 0.2, 8, x, z, y);
+      cyl(bronzeGeos, 0.135, 0.125, 0.08, 0.68, 8, x, z, y);
+      cyl(bronzeGeos, 0.15, 0.12, 0.04, 0.76, 6, x, z, y);
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2;
+        const bar = new THREE.BoxGeometry(0.016, 0.2, 0.016);
+        bar.translate(x + Math.cos(a) * 0.125, y + 0.9, z + Math.sin(a) * 0.125);
+        bronzeGeos.push(bar.toNonIndexed());
+      }
+      cyl(bronzeGeos, 0.15, 0.145, 0.03, 0.99, 6, x, z, y);
+      const cap = new THREE.ConeGeometry(0.19, 0.12, 6);
+      cap.translate(x, y + 1.08, z);
+      bronzeGeos.push(cap.toNonIndexed());
+      const fin = new THREE.ConeGeometry(0.025, 0.07, 6);
+      fin.translate(x, y + 1.17, z);
+      bronzeGeos.push(fin.toNonIndexed());
+      const cr = new THREE.OctahedronGeometry(0.06, 0);
+      cr.scale(1, 1.6, 1);
+      const p = cr.attributes.position;
+      const col = new Float32Array(p.count * 3);
+      for (let i = 0; i < p.count; i++) {
+        const k = Math.min(1, Math.abs(p.getY(i)) / 0.096);
+        col[i * 3] = 1.0;
+        col[i * 3 + 1] = 0.9 - k * 0.3;
+        col[i * 3 + 2] = 0.55 - k * 0.35;
+      }
+      cr.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      cr.translate(x, y + 0.88, z);
+      glowGeos.push(cr);
+      placed++;
+    }
+    zone.bollardCount = placed;
+    if (placed === 0) return;
+    const strip = (g) => { if (g.attributes.uv) g.deleteAttribute('uv'); return g; };
+    for (const [geos, key, shadow] of [[stoneGeos, 'pillarStone', true], [bronzeGeos, 'archBronze', true], [glowGeos, 'torchFlame', false]]) {
+      const m = new THREE.Mesh(mergeGeometries(geos.map(strip), false), world.textures.get(key));
+      m.castShadow = shadow;
+      m.receiveShadow = true;
+      m.userData.decorative = true;
+      m.userData.riftable = false;
+      m.userData.portalable = false;
+      m.userData.zoneId = zone.zoneId;
+      zone.group.add(m);
+    }
+  }
+
   static _queueTorch(zone, alongX, along, y, faceCoord, faceSign) {
     zone._torchCandidates = zone._torchCandidates || [];
     zone._torchCandidates.push({ alongX, along, y, faceCoord, faceSign });
@@ -933,6 +1041,7 @@ export class ZoneBuilder {
     const colliders = world.physics._allColliders ? world.physics._allColliders() : (world.physics.colliders || []);
 
     const bronzeGeos = [];
+    const stoneGeos = [];
     const flameGeos = [];
     const test = new THREE.Box3();
     let placed = 0;
@@ -943,11 +1052,11 @@ export class ZoneBuilder {
       const lo = Math.min(out0, out1);
       const hi = Math.max(out0, out1);
       if (t.alongX) {
-        test.min.set(t.along - 0.22, t.y - 0.35, lo);
-        test.max.set(t.along + 0.22, t.y + 0.5, hi);
+        test.min.set(t.along - 0.22, t.y - 1.25, lo);
+        test.max.set(t.along + 0.22, t.y - 0.4, hi);
       } else {
-        test.min.set(lo, t.y - 0.35, t.along - 0.22);
-        test.max.set(hi, t.y + 0.5, t.along + 0.22);
+        test.min.set(lo, t.y - 1.25, t.along - 0.22);
+        test.max.set(hi, t.y - 0.4, t.along + 0.22);
       }
 
       let blocked = false;
@@ -964,54 +1073,81 @@ export class ZoneBuilder {
       }
       if (blocked) continue;
 
+      // Wall Light (shon's sheet): stone backplate, verdigris bronze scroll bracket and a cage
+      // lantern holding a glowing cyan crystal; 0.75 m tall, 0.38 m out from the wall.
+      const cy = t.y - 0.8; // lantern centre ~1.6-1.7 m above the floor for standard sconces
       const parts = [];
-      const plate = new THREE.BoxGeometry(0.16, 0.46, 0.05);
-      plate.translate(0, 0, 0.025);
-      parts.push(plate);
-      const arm = new THREE.BoxGeometry(0.06, 0.06, 0.26);
-      arm.translate(0, -0.06, 0.15);
+      const stone = [];
+      const plate = new THREE.BoxGeometry(0.26, 0.75, 0.06);
+      plate.translate(0, -0.05, 0.03);
+      stone.push(plate);
+      const plateTrim = new THREE.BoxGeometry(0.2, 0.62, 0.025);
+      plateTrim.translate(0, -0.05, 0.07);
+      stone.push(plateTrim);
+      const arm = new THREE.BoxGeometry(0.045, 0.045, 0.26);
+      arm.translate(0, -0.26, 0.16);
       parts.push(arm);
-      const strut = new THREE.BoxGeometry(0.04, 0.2, 0.04);
-      strut.rotateX(-0.75);
-      strut.translate(0, -0.16, 0.12);
-      parts.push(strut);
-      const cup = new THREE.CylinderGeometry(0.11, 0.06, 0.16, 8, 1, false);
-      cup.translate(0, 0.04, 0.3);
-      parts.push(cup);
-      const flame = new THREE.ConeGeometry(0.075, 0.26, 6);
-      flame.translate(0, 0.24, 0.3);
-      const core = new THREE.ConeGeometry(0.045, 0.16, 6);
-      core.translate(0, 0.17, 0.3);
+      for (const [r, y, z, a0] of [[0.075, -0.33, 0.1, 0], [0.06, 0.08, 0.1, Math.PI], [0.045, -0.36, 0.25, Math.PI * 0.5]]) {
+        const scroll = new THREE.TorusGeometry(r, 0.014, 4, 10, Math.PI * 1.4);
+        scroll.rotateZ(a0);
+        scroll.rotateY(Math.PI * 0.5);
+        scroll.translate(0, y, z);
+        parts.push(scroll);
+      }
+      const riser = new THREE.BoxGeometry(0.035, 0.34, 0.035);
+      riser.translate(0, -0.1, 0.07);
+      parts.push(riser);
+      const cupL = new THREE.CylinderGeometry(0.105, 0.05, 0.1, 6);
+      cupL.translate(0, -0.17, 0.25);
+      parts.push(cupL);
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2;
+        const bar = new THREE.BoxGeometry(0.014, 0.26, 0.014);
+        bar.translate(Math.cos(a) * 0.088, 0, 0.25 + Math.sin(a) * 0.088);
+        parts.push(bar);
+      }
+      const ring = new THREE.CylinderGeometry(0.115, 0.105, 0.035, 6);
+      ring.translate(0, 0.14, 0.25);
+      parts.push(ring);
+      const dome = new THREE.ConeGeometry(0.11, 0.13, 6);
+      dome.translate(0, 0.22, 0.25);
+      parts.push(dome);
+      const finial = new THREE.ConeGeometry(0.022, 0.09, 6);
+      finial.translate(0, 0.32, 0.25);
+      parts.push(finial);
+      const crystal = new THREE.OctahedronGeometry(0.06, 0);
+      crystal.scale(1, 1.7, 1);
+      crystal.translate(0, -0.01, 0.25);
 
-      const orient = (g) => {
+      const orient = (g, keepUV = false) => {
         const out = g.index ? g.toNonIndexed() : g;
-        if (out.attributes.uv) out.deleteAttribute('uv');
-        out.scale(1.45, 1.45, 1.45);
+        if (out.attributes.uv && !keepUV) out.deleteAttribute('uv');
         // local +Z points away from the wall face
         if (t.alongX) {
           if (t.faceSign < 0) out.rotateY(Math.PI);
-          out.translate(t.along, t.y, t.faceCoord);
+          out.translate(t.along, cy, t.faceCoord);
         } else {
           out.rotateY(t.faceSign > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
-          out.translate(t.faceCoord, t.y, t.along);
+          out.translate(t.faceCoord, cy, t.along);
         }
         return out;
       };
       for (const g of parts) bronzeGeos.push(orient(g));
-      // Flame gradient: ember orange at the cup, hot yellow-white at the tip
-      for (const [g, base, tip] of [[flame, [1.0, 0.32, 0.06], [1.0, 0.78, 0.3]], [core, [1.0, 0.7, 0.25], [1.0, 0.96, 0.75]]]) {
-        g.computeBoundingBox();
+      for (const g of stone) stoneGeos.push(orient(g, true));
+      // Crystal glow: pale cyan-white heart to bright cyan tips
+      {
+        const g = crystal.index ? crystal.toNonIndexed() : crystal;
         const p = g.attributes.position;
         const col = new Float32Array(p.count * 3);
-        const y0 = g.boundingBox.min.y;
-        const span = Math.max(1e-4, g.boundingBox.max.y - y0);
         for (let i = 0; i < p.count; i++) {
-          const k = (p.getY(i) - y0) / span;
-          for (let c = 0; c < 3; c++) col[i * 3 + c] = base[c] + (tip[c] - base[c]) * k;
+          const k = Math.min(1, Math.abs(p.getY(i) + 0.01) / 0.1);
+          col[i * 3] = 0.85 - k * 0.45;
+          col[i * 3 + 1] = 1.0;
+          col[i * 3 + 2] = 1.0;
         }
         g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+        flameGeos.push(orient(g));
       }
-      flameGeos.push(orient(flame), orient(core));
       placed++;
     }
     zone.wallTorchCount = placed;
@@ -1019,7 +1155,9 @@ export class ZoneBuilder {
     const bronze = new THREE.Mesh(mergeGeometries(bronzeGeos, false), world.textures.get('archBronze'));
     bronze.receiveShadow = true;
     const flames = new THREE.Mesh(mergeGeometries(flameGeos, false), world.textures.get('torchFlame'));
-    for (const m of [bronze, flames]) {
+    const plates = new THREE.Mesh(mergeGeometries(stoneGeos, false), world.textures.get('archStone'));
+    plates.receiveShadow = true;
+    for (const m of [bronze, flames, plates]) {
       m.userData.riftable = false;
       m.userData.portalable = false;
       m.userData.zoneId = zone.zoneId;
@@ -1852,6 +1990,11 @@ export class ZoneBuilder {
         colGeo.translate(ox + side * (width * 0.5 + 0.18), oy + height * 0.5, rz);
         this._queueStaticGeometry(zone, 'pillarStone', colGeo, true, true);
       }
+    }
+
+    // Lantern bollards lining the path, just inside the parapets
+    for (let bz = oz + startZ - 1.6; bz > oz + startZ - length + 1.2; bz -= 3.4) {
+      for (const side of [-1, 1]) this._queueBollard(zone, ox + side * (width * 0.5 - 0.32), oy, bz);
     }
 
     if (openAir) {
