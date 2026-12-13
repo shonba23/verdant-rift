@@ -13,6 +13,9 @@ const DAMAGE_CRIMSON = 0xff3b30;
 // `scale` and `mount` place it in the viewmodel rig (metres, rig-local).
 // The Meshy "Arcane Gauntlet of the Azure Core" is modelled upright (fingers +Y), back of the
 // hand toward +Z, as a LEFT hand: `mirrorX` flips it into the player's right hand.
+// Which hand the player holds the gauntlet in. 'left' mirrors the whole viewmodel rig (see constructor).
+export const HAND_SIDE = 'left';
+
 export const CUSTOM_MODEL_FRAME = {
   wrist: [0.0, -0.03, 0.05],
   axis: [0.0, 1.0, 0.0],
@@ -251,7 +254,15 @@ export class RiftHand {
 
     this.rig.position.copy(this._idlePos);
     this.rig.rotation.copy(this._idleRot);
-    this.scene.add(this.rig);
+    // Handedness: the whole rig (poses, signature moves, VFX, wrist light) is authored as a right
+    // hand on the right of the screen. Mirroring it across X turns it into a LEFT hand held on the
+    // left (shon, 13 Dec). Set HAND_SIDE to 'right' to go back.
+    this.handSide = new THREE.Group();
+    this.handSide.name = 'RiftHandSide';
+    this.handSide.scale.x = HAND_SIDE === 'left' ? -1 : 1;
+    this.handSide.add(this.rig);
+    if (this._wristLight) this.handSide.add(this._wristLight);
+    this.scene.add(this.handSide);
   }
 
   _trackGeo(g) {

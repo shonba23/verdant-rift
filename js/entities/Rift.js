@@ -73,14 +73,14 @@ const RIFT_SURFACE_FRAGMENT = `
     float swirlC = sin(ang * 8.0 - safePow(r, 0.72) * 14.0 + t * 7.4) * 0.5 + 0.5;
 
     // Crisp radial white-hot inner sparks whipping around the rim as player approaches
-    float sparkBand = exp(-sq((r - 0.84) * 9.5));
+    float sparkBand = exp(-sq((r - 0.95) * 24.0));
     float sparkArc = safePow(0.5 + 0.5 * sin(ang * 14.0 - t * 9.5 + r * 6.0), 6.0);
     float fineFlicker = hash21(vec2(floor(ang * 10.0), floor(t * 14.0))) * 0.35 + 0.65;
     float rimSparks = sparkBand * sparkArc * fineFlicker * (0.75 + uProximity * 1.15);
 
     // Keep linked portal center crystal-clear; frame outer rim with swirling plasma
-    float rimMask = smoothstep(0.76, 0.97, r);
-    float edgeRing = exp(-sq((r - 0.91) * 11.5));
+    float rimMask = smoothstep(0.885, 0.985, r);
+    float edgeRing = exp(-sq((r - 0.955) * 22.0));
     float innerFade = smoothstep(1.0, 0.93, r);
 
     vec3 plasmaCol = mix(uColorPrimary, uColorAccent, swirlB * 0.55 + swirlC * 0.25);
@@ -104,10 +104,11 @@ const RIFT_SURFACE_FRAGMENT = `
     // Performance direct-sRGB path when portal RT is already tone-mapped sRGB (avoid double tonemapping)
     if (uLinearOutput < 0.5 && uLinked > 0.5 && uPortalIsHdr < 0.5) {
       vec3 plasmaSrgb = pow(clamp(plasmaCol * 1.15, vec3(0.0), vec3(1.0)), vec3(1.0 / 2.2));
-      vec3 rimAdd = mix(plasmaCol, uGoldColor, 0.42) * edgeRing * (1.15 + uProximity * 0.45)
-                  + vec3(1.0, 0.98, 0.92) * rimSparks * 1.25;
-      vec3 rimAddSrgb = pow(clamp(rimAdd, vec3(0.0), vec3(1.0)), vec3(1.0 / 2.2));
-      vec3 outSrgb = mix(rawLiveCol, plasmaSrgb, rimMask * (0.55 + swirlA * 0.35)) + rimAddSrgb;
+      vec3 rimAdd = mix(plasmaCol, uGoldColor, 0.42) * edgeRing * (0.9 + uProximity * 0.4)
+                  + vec3(1.0, 0.98, 0.92) * rimSparks * 0.6;
+      // No pow() lift here: it turned faint glow tails into a milky veil over the live view
+      vec3 rimAddSrgb = clamp(rimAdd, vec3(0.0), vec3(1.0));
+      vec3 outSrgb = mix(rawLiveCol, plasmaSrgb, rimMask * (0.6 + swirlA * 0.3)) + rimAddSrgb;
       gl_FragColor = vec4(clamp(outSrgb, vec3(0.0), vec3(1.0)), alpha);
       return;
     }

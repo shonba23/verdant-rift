@@ -268,9 +268,27 @@ export class RenderPipeline {
 
   _computeRiftRTSize(baseHeight) {
     const aspect = Math.max(0.75, Math.min(2.6, window.innerWidth / Math.max(1, window.innerHeight)));
-    const h = Math.max(192, Math.round(baseHeight));
+    // Rifts sample the target in screen space, so a target smaller than the screen makes the view
+    // through them blurry. Match the real drawing-buffer height (capped at 1440) for a crisp view.
+    const bufH = this.renderer
+      ? Math.round(window.innerHeight * this.renderer.getPixelRatio())
+      : 0;
+    const h = Math.max(192, Math.round(baseHeight), Math.min(1440, bufH));
     const w = Math.max(256, Math.min(2048, Math.round(h * aspect)));
     return [w, h];
+  }
+
+  /**
+   * Switches a portal RT between linear HDR capture (composer path) and display capture (direct
+   * path). three.js applies renderer tone mapping and the texture's colour space only to the screen
+   * and to XR targets, so the flag below makes the RT receive the same output as the screen.
+   * Storage stays plain RGBA (forceLinearTransfer), so the rift shader reads raw sRGB values.
+   */
+  _setDisplayCapture(rt, display) {
+    if (!rt || rt._vrDisplayCapture === display) return;
+    rt._vrDisplayCapture = display;
+    rt.isXRRenderTarget = display;
+    rt.texture.colorSpace = display ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   }
 
   _createRiftRT(width, height) {
@@ -317,6 +335,9 @@ export class RenderPipeline {
     if (sunLight) {
       sunLight.castShadow = this.shadowsEnabled;
     }
+
+    // Pixel ratio feeds the rift target size
+    if (this.portalTargets) this.resizeRiftTargets();
 
     return preset;
   }
@@ -506,9 +527,14 @@ export class RenderPipeline {
     const previewWasVisible = previewRing ? previewRing.visible : false;
     if (previewRing) previewRing.visible = false;
 
-    // Portal RTs always capture linear HDR when HalfFloat is supported
+    // With the composer the portal RTs capture linear HDR. Without it (the shipped direct path)
+    // they capture exactly what the screen shows: tone-mapped + sRGB, so the view through a rift
+    // has the same colours and contrast as the room itself instead of a milky, lifted copy.
+    const hdrCapture = useComposer && this.isHdrRT;
+    this._setDisplayCapture(this.portalTargets.green, !useComposer);
+    this._setDisplayCapture(this.portalTargets.yellow, !useComposer);
     if (skyMat) {
-      skyMat.uniforms.uLinearOutput.value = this.isHdrRT ? 1.0 : 0.0;
+      skyMat.uniforms.uLinearOutput.value = hdrCapture ? 1.0 : 0.0;
     }
 
     // Freeze directional shadow updates during both virtual camera passes
@@ -525,14 +551,14 @@ export class RenderPipeline {
       const inFrustum = facing && this._frustum.intersectsSphere(entry.boundingSphere);
 
       if (!inFrustum) {
-        entry.setRenderTargetTexture(this._dummyPortalTex, false, this.isHdrRT);
+        entry.setRenderTargetTexture(this._dummyPortalTex, false, hdrCapture);
         continue;
       }
 
       entry.computeVirtualCamera(mainCamera, exit, this.virtualCamera);
 
       exit.mesh.visible = false;
-      entry.setRenderTargetTexture(this._dummyPortalTex, false, this.isHdrRT);
+      entry.setRenderTargetTexture(this._dummyPortalTex, false, hdrCapture);
       if (skyDome) skyDome.position.copy(this.virtualCamera.position);
 
       this.renderer.setRenderTarget(rt);
@@ -541,7 +567,7 @@ export class RenderPipeline {
       this.renderer.setRenderTarget(null);
 
       exit.mesh.visible = true;
-      entry.setRenderTargetTexture(rt.texture, true, this.isHdrRT);
+      entry.setRenderTargetTexture(rt.texture, true, hdrCapture);
       passesExecuted += 1;
     }
 
