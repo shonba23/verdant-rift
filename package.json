@@ -1,0 +1,55 @@
+{
+    "name": "verdant-rift",
+    "version": "6.3.0",
+    "private": true,
+    "type": "module",
+    "main": "electron/main.cjs",
+    "description": "VERDANT RIFT - Stylized 3D first-person spatial-rift, stillness-stealth, and time-dilation puzzle expedition.",
+    "scripts": {
+      "dev": "vite --port 8000",
+      "build": "vite build",
+      "preview": "vite preview --port 8000",
+      "desktop:test": "vite build && electron .",
+      "desktop:build": "vite build && electron-builder --win",
+      "test": "vitest run",
+      "test:play": "vite build && node tests/play-all.mjs"
+    },
+    "dependencies": {
+      "@fontsource/cinzel": "^5.1.0",
+      "@fontsource/inter": "^5.1.0",
+      "three": "0.164.1"
+    },
+    "devDependencies": {
+      "electron": "^45.6.0",
+      "electron-builder": "^26.18.0",
+      "jsdom": "^25.0.1",
+      "vite": "^5.4.11",
+      "vitest": "^2.1.9"
+    },
+    "build": {
+      "appId": "com.verdantrift.game",
+      "productName": "VERDANT RIFT",
+      "directories": {
+        "output": "release",
+        "buildResources": "build"
+      },
+      "files": [
+        "dist/**/*",
+        "electron/**/*"
+      ],
+      "win": {
+        "target": [
+          "nsis",
+          "portable"
+        ],
+        "icon": "build/icon.png"
+      },
+      "nsis": {
+        "oneClick": false,
+        "allowToChangeInstallationDirectory": true,
+        "createDesktopShortcut": true,
+        "createStartMenuShortcut": true,
+        "shortcutName": "VERDANT RIFT"
+      }
+    }
+  }

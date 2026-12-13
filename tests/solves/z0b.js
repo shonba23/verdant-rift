@@ -1,0 +1,10 @@
+bot.start(0); bot.wait(0.5);
+bot.fire('green', -9.7, 1.4, -6.5); bot.fire('yellow', 9.7, 4.8, -16.5);
+bot.walkTo(-9.6, -6.5, { maxSec: 5, until: () => bot.P.position.x > 5 }); bot.wait(0.6);
+say('on east balcony', bot.info().local);
+say(bot.fire('green', -9.7, 4.8, -22.5));
+say('F', bot.walkTo(9.8, -16.5, { maxSec: 5, until: () => bot.P.position.x < -5 }));
+bot.wait(0.6); say('on west balcony?', bot.info().local);
+const r = bot.W.secondaryRift, b = bot.P;
+const c = b.getCenter ? b.getCenter(new b.position.constructor()) : null;
+return { open: r.openAnim, center: c && c.toArray(), rpos: r.position.toArray(), right: r.right.toArray(), up: r.up.toArray(), halfW: r.halfW, halfH: r.halfH, cd: [b.riftCooldown, b.portalCooldown], should: r.shouldTransit(b), height: b.height };

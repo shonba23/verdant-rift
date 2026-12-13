@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VERDANT RIFT</title>
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <!-- ========================================================================
+       ULTRA-CLEAN DIEGETIC IN-GAME HUD
+       ======================================================================== -->
+  <div id="hud" class="hidden">
+    <div id="damage-vignette"></div>
+
+    <!-- Radial Screen-Space Rift Transit Warp Ripple (disabled in Reduced Motion) -->
+    <div id="portal-warp" aria-hidden="true"></div>
+
+    <!-- Transient Region / Chapter Arrival Banner -->
+    <div id="region-banner" class="region-banner hidden" aria-live="polite">
+      <span id="banner-eyebrow" class="banner-eyebrow">PROLOGUE · THE INITIATION SANCTUM</span>
+      <div id="banner-title" class="banner-title">TRIAL I: FIRST SPARK</div>
+      <div class="banner-rule"></div>
+    </div>
+
+    <!-- Cinematic Breakout Title Card -->
+    <div id="breakout-title" class="breakout-title hidden" aria-live="polite">
+      <div class="breakout-eyebrow">BEYOND THE GREAT SEAL</div>
+      <div class="breakout-logo">VERDANT RIFT</div>
+      <div class="breakout-rule"></div>
+      <div class="breakout-sub">CHAPTER I — THE STILLNESS CAUSEWAY</div>
+    </div>
+
+    <!-- Diegetic Wayshrine Checkpoint Whisper -->
+    <div id="wayshrine-whisper" class="wayshrine-whisper hidden" aria-live="polite">
+      <span class="whisper-gem" aria-hidden="true"></span>
+      <div class="whisper-copy">
+        <div class="whisper-head">WAYSHRINE AWAKENED — JOURNEY SAVED</div>
+        <div id="whisper-sub" class="whisper-sub">Sanctuary Overlook</div>
+      </div>
+    </div>
+
+    <!-- Non-Blocking Lore Monolith Memory Echo Whisper -->
+    <div id="lore-whisper" class="lore-whisper hidden" aria-live="polite">
+      <span class="lore-gem" aria-hidden="true"></span>
+      <div class="whisper-copy">
+        <div class="whisper-head">
+          <span>MEMORY ECHO UNCOVERED</span>
+          <span id="lore-whisper-count" class="lore-count-pill">1 / 16</span>
+        </div>
+        <div id="lore-whisper-title" class="whisper-sub">First Inscription of the Causeway</div>
+      </div>
+    </div>
+
+    <!-- Context-Only Stalker Bloom Motion Alert -->
+    <div id="bloom-warning" class="hidden">STALKER BLOOM SCANNING — HOLD STILL</div>
+
+    <!-- Auto-Hiding Subtle Vitality Bar -->
+    <div id="hp-wrap" class="hidden">
+      <div class="hp-track">
+        <div id="hp-fill"></div>
+      </div>
+    </div>
+
+    <!-- Minimal Reactive Runic Crosshair + 1.0s Hold-[R] Wayshrine Reset Ring -->
+    <div id="crosshair">
+      <svg id="xhair-svg" viewBox="0 0 64 64" width="48" height="48" aria-hidden="true">
+        <circle id="hold-reset-track" cx="32" cy="32" r="27" fill="none" stroke-width="2.6" />
+        <circle
+          id="hold-reset-arc"
+          cx="32"
+          cy="32"
+          r="27"
+          fill="none"
+          stroke-width="3.2"
+          stroke-linecap="round"
+          stroke-dasharray="169.65"
+          stroke-dashoffset="169.65"
+          transform="rotate(-90 32 32)"
+        />
+        <path id="xhair-green" d="M 27 12 A 20 20 0 0 0 27 52" fill="none" stroke-width="3" stroke-linecap="round" />
+        <path id="xhair-yellow" d="M 37 12 A 20 20 0 0 1 37 52" fill="none" stroke-width="3" stroke-linecap="round" />
+        <circle id="xhair-ring" cx="32" cy="32" r="5" fill="none" stroke-width="1.2" />
+        <circle id="xhair-dot" cx="32" cy="32" r="2" />
+      </svg>
+      <div id="hold-reset-label" class="hold-reset-label hidden">RETURNING TO WAYSHRINE...</div>
+      <div id="interact-prompt" class="hidden">[E] Grasp Runic Relic</div>
+    </div>
+
+    <!-- SYLVA Oracle Bar with Animated 7-Bar Voice Waveform -->
+    <div id="oracle-box" class="hidden">
+      <div class="oracle-sigil" aria-hidden="true"></div>
+      <div class="oracle-content">
+        <div class="oracle-header">
+          <div class="oracle-name">SYLVA</div>
+          <div id="voice-wave" class="voice-wave" aria-hidden="true">
+            <span class="wave-bar"></span>
+            <span class="wave-bar"></span>
+            <span class="wave-bar"></span>
+            <span class="wave-bar"></span>
+            <span class="wave-bar"></span>
+            <span class="wave-bar"></span>
+            <span class="wave-bar"></span>
+          </div>
+        </div>
+        <div id="oracle-text"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================================================
+       COMMERCIAL MULTI-SCREEN MENU LAYER
+       ======================================================================== -->
+  <div id="menu-root" class="menu-root">
+
+    <!-- 1. MAIN TITLE SCREEN -->
+    <section id="screen-main" class="menu-screen active">
+      <div class="title-layout">
+        <div class="title-crest">
+          <div class="title-eyebrow">AN ANCIENT FOREST EXPEDITION</div>
+          <h1 class="game-logo">VERDANT RIFT</h1>
+          <div class="title-divider"></div>
+        </div>
+
+        <nav class="title-nav" aria-label="Main Menu">
+          <button type="button" id="btn-continue" class="nav-btn nav-primary hidden">
+            <span>Continue</span>
+            <small id="continue-meta">Initiation Vestibule</small>
+          </button>
+          <button type="button" id="btn-new-journey" class="nav-btn nav-primary">
+            <span>New Journey</span>
+          </button>
+          <button type="button" id="btn-open-chapters" class="nav-btn">
+            <span>Chapters & Codex</span>
+            <small id="nav-progress-meta">1 / 19 Wayshrines</small>
+          </button>
+          <button type="button" id="btn-open-settings" class="nav-btn">
+            <span>Settings</span>
+          </button>
+          <button type="button" id="btn-open-controls" class="nav-btn">
+            <span>Controls</span>
+          </button>
+        </nav>
+      </div>
+    </section>
+
+    <!-- 2. CHAPTERS, WAYSHRINES & INTERACTIVE LORE CODEX ATLAS -->
+    <section id="screen-chapters" class="menu-screen hidden">
+      <div class="glass-panel panel-wide">
+        <div class="panel-header">
+          <div>
+            <div class="panel-eyebrow">EXPEDITION ATLAS & MEMORY CODEX</div>
+            <h2 class="panel-title">CHAPTERS & WAYSHRINES</h2>
+          </div>
+          <div class="panel-header-right">
+            <span id="wayshrine-counter" class="progress-badge">0 / 19 Wayshrines</span>
+            <span id="lore-counter" class="progress-badge progress-badge-lore">0 / 16 Echoes</span>
+            <button type="button" class="btn-back" data-back="main">← Back</button>
+          </div>
+        </div>
+
+        <div id="chapter-tabs" class="chapter-tabs" role="tablist"></div>
+
+        <div id="chapter-banner" class="chapter-summary">
+          <div id="chapter-summary-label" class="chapter-summary-label">PROLOGUE</div>
+          <div id="chapter-summary-name" class="chapter-summary-name">The Initiation Sanctum</div>
+        </div>
+
+        <div id="wayshrine-grid" class="wayshrine-grid"></div>
+
+        <!-- Interactive Lore Codex Reader Drawer -->
+        <div id="lore-codex-drawer" class="lore-codex-drawer hidden" role="region" aria-live="polite">
+          <div class="codex-top">
+            <div>
+              <div id="codex-eyebrow" class="codex-eyebrow">MEMORY ECHO · CHAPTER I</div>
+              <h3 id="codex-title" class="codex-title">First Inscription of the Causeway</h3>
+            </div>
+            <div class="codex-actions">
+              <button type="button" id="btn-codex-replay" class="codex-btn codex-btn-primary">Replay Echo Audio</button>
+              <button type="button" id="btn-codex-close" class="codex-btn">Close</button>
+            </div>
+          </div>
+          <p id="codex-text" class="codex-text"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. SETTINGS SCREEN (Graphics, Audio, Accessibility, Comfort, Invert Y & Keybind Remapping) -->
+    <section id="screen-settings" class="menu-screen hidden">
+      <div class="glass-panel panel-medium panel-scrollable">
+        <div class="panel-header">
+          <div>
+            <div class="panel-eyebrow">PREFERENCES & ACCESSIBILITY</div>
+            <h2 class="panel-title">SETTINGS</h2>
+          </div>
+          <button type="button" id="btn-settings-back" class="btn-back">← Back</button>
+        </div>
+
+        <div class="settings-section-label">DISPLAY & COMFORT</div>
+        <div class="settings-list">
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Graphics Quality</div>
+              <div class="setting-desc">Shadows, lighting density, wildlife, and forest atmosphere</div>
+            </div>
+            <div class="segmented-group">
+              <button type="button" class="seg-btn quality-btn active" data-quality="high">High</button>
+              <button type="button" class="seg-btn quality-btn" data-quality="medium">Medium</button>
+              <button type="button" class="seg-btn quality-btn" data-quality="performance">Performance</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Rift Resolution</div>
+              <div class="setting-desc">Clarity of live aspect-matched see-through Rifts</div>
+            </div>
+            <div class="segmented-group">
+              <button type="button" class="seg-btn portal-res-btn" data-res="256">256px</button>
+              <button type="button" class="seg-btn portal-res-btn" data-res="512">512px</button>
+              <button type="button" class="seg-btn portal-res-btn active" data-res="768">768px</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Field of View (FOV)</div>
+              <div class="setting-desc">First-person camera horizontal viewing angle (65°–105°)</div>
+            </div>
+            <div class="slider-wrap">
+              <input type="range" id="slider-fov" min="65" max="105" value="74" />
+              <span id="val-fov" class="slider-val">74°</span>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Reduced Motion (Comfort Mode)</div>
+              <div class="setting-desc">Disables dynamic FOV surges, head bob, strafe roll, and rift flashes</div>
+            </div>
+            <div class="segmented-group">
+              <button type="button" class="seg-btn comfort-btn active" data-comfort="off">Off</button>
+              <button type="button" class="seg-btn comfort-btn" data-comfort="on">On</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Colorblind Palette</div>
+              <div class="setting-desc">High-contrast Rift, Conduit, Pedestal, and Bloom colors (paired with 3D shape sigils)</div>
+            </div>
+            <div class="segmented-group segmented-wrap">
+              <button type="button" class="seg-btn cb-btn active" data-cb="default">Default</button>
+              <button type="button" class="seg-btn cb-btn" data-cb="deuteranopia">Deuteranopia</button>
+              <button type="button" class="seg-btn cb-btn" data-cb="protanopia">Protanopia</button>
+              <button type="button" class="seg-btn cb-btn" data-cb="tritanopia">Tritanopia</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-section-label">AUDIO & VOICE</div>
+        <div class="settings-list">
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Master Audio</div>
+              <div class="setting-desc">Overall game volume, woodland ambience, and spellcraft</div>
+            </div>
+            <div class="slider-wrap">
+              <input type="range" id="slider-volume" min="0" max="100" value="80" />
+              <span id="val-volume" class="slider-val">80%</span>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Ambient Music Volume</div>
+              <div class="setting-desc">Adaptive biome soundtrack volume</div>
+            </div>
+            <div class="slider-wrap">
+              <input type="range" id="slider-music-vol" min="0" max="100" value="62" />
+              <span id="val-music-vol" class="slider-val">62%</span>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">SYLVA Voice Audio</div>
+              <div class="setting-desc">Spirit vocal chimes and Memory Echo voice acting</div>
+            </div>
+            <div class="segmented-group">
+              <button type="button" class="seg-btn voice-btn active" data-voice="on">On</button>
+              <button type="button" class="seg-btn voice-btn" data-voice="off">Off</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">SYLVA Voice Volume</div>
+              <div class="setting-desc">Voice level relative to ambience and music</div>
+            </div>
+            <div class="slider-wrap">
+              <input type="range" id="slider-voice-vol" min="0" max="100" value="88" />
+              <span id="val-voice-vol" class="slider-val">88%</span>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Oracle Subtitles</div>
+              <div class="setting-desc">Display SYLVA's whispers and Lore Echoes on screen</div>
+            </div>
+            <div class="segmented-group">
+              <button type="button" class="seg-btn sub-btn active" data-sub="on">On</button>
+              <button type="button" class="seg-btn sub-btn" data-sub="off">Off</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-section-label">INPUT & KEYBINDINGS</div>
+        <div class="settings-list">
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Look Sensitivity</div>
+              <div class="setting-desc">Mouse & Gamepad right-stick camera look speed</div>
+            </div>
+            <div class="slider-wrap">
+              <input type="range" id="slider-sens" min="40" max="200" value="100" />
+              <span id="val-sens" class="slider-val">1.0x</span>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <div class="setting-name">Invert Y-Axis</div>
+              <div class="setting-desc">Flip vertical camera pitch for mouse and gamepad right stick</div>
+            </div>
+            <div class="segmented-group">
+              <button type="button" class="seg-btn invert-y-btn active" data-inverty="off">Off</button>
+              <button type="button" class="seg-btn invert-y-btn" data-inverty="on">On</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="keybind-header">
+          <span class="keybind-hint">Click any binding and press a new key (Esc cancels; conflicts swap automatically).</span>
+          <button type="button" id="btn-reset-keybinds" class="codex-btn">Reset Defaults</button>
+        </div>
+        <div id="keybind-list" class="keybind-grid"></div>
+      </div>
+    </section>
+
+    <!-- 4. CONTROLS SCREEN (Dynamic Live-Synced Keybinds + Gamepad) -->
+    <section id="screen-controls" class="menu-screen hidden">
+      <div class="glass-panel panel-medium panel-scrollable">
+        <div class="panel-header">
+          <div>
+            <div class="panel-eyebrow">FIELD GUIDE · PC & GAMEPAD</div>
+            <h2 class="panel-title">CONTROLS</h2>
+          </div>
+          <button type="button" class="btn-back" data-back="main">← Back</button>
+        </div>
+
+        <div class="controls-table">
+          <div class="ctrl-item"><kbd id="ctrl-kbd-move">W A S D / L-Stick</kbd><span>Move & steer gently inside Aether Currents</span></div>
+          <div class="ctrl-item"><kbd id="ctrl-kbd-jump">Space / A</kbd><span>Jump / Boost cleanly out of Aether Currents</span></div>
+          <div class="ctrl-item"><kbd id="ctrl-kbd-primary">L-Click / Q / LT</kbd><span>Weave Primary Rift (Diamond Sigil) onto Moonstone</span></div>
+          <div class="ctrl-item"><kbd id="ctrl-kbd-secondary">R-Click / F / RT</kbd><span>Weave Secondary Rift (Hex Sigil) onto Moonstone</span></div>
+          <div class="ctrl-item"><kbd id="ctrl-kbd-interact">E / X</kbd><span>Grasp or set Relic/Prism · Read Lore · Rear-Flank Bloom</span></div>
+          <div class="ctrl-item"><kbd id="ctrl-kbd-rotate">Wheel / Z-C / LB-RB</kbd><span>Precision-rotate Resonance Prism (held or placed)</span></div>
+          <div class="ctrl-item"><kbd id="ctrl-kbd-reset">Hold R / Hold Y</kbd><span>Hold 1.0s to safely return to active Wayshrine</span></div>
+          <div class="ctrl-item"><kbd id="ctrl-kbd-dismiss">X / B</kbd><span>Silence & dismiss current SYLVA whisper</span></div>
+          <div class="ctrl-item"><kbd>Esc / Start</kbd><span>Pause expedition</span></div>
+        </div>
+
+        <div class="controls-tip">
+          <strong>Sanctuary Tactics:</strong> Hold completely still under a <em>Stalker Bloom's</em> amber scan to stay unseen, shield yourself by holding a <em>Runic Relic</em>, or flank behind a Bloom to uproot it with <code id="ctrl-tip-interact">E</code>. Inside violet <em>Chronos Domes</em>, time slows to 0.25× for shuttles, Relics, and Blooms while your own footsteps remain free.
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. MINIMAL PAUSE OVERLAY -->
+    <section id="screen-pause" class="menu-screen hidden">
+      <div class="glass-panel panel-compact">
+        <div class="pause-header">
+          <div id="pause-chapter-eyebrow" class="panel-eyebrow">PROLOGUE</div>
+          <h2 id="pause-zone-title" class="panel-title">PAUSED</h2>
+          <div id="pause-wayshrine-sub" class="pause-sub">Wayshrine: Initiation Vestibule</div>
+        </div>
+
+        <div id="pointer-lock-hint" class="pointer-lock-hint hidden" role="status">
+          Browser pause cooldown active — click <strong>Resume</strong> once more to re-lock cursor.
+        </div>
+
+        <div class="pause-nav">
+          <button type="button" id="btn-resume" class="nav-btn nav-primary"><span>Resume</span></button>
+          <button type="button" id="btn-return-wayshrine" class="nav-btn"><span>Return to Wayshrine</span></button>
+          <button type="button" id="btn-pause-settings" class="nav-btn"><span>Settings</span></button>
+          <button type="button" id="btn-main-menu" class="nav-btn nav-subtle"><span>Return to Main Menu</span></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. HEARTWOOD AWAKENED ENDING SCREEN -->
+    <section id="screen-victory" class="menu-screen hidden">
+      <div class="glass-panel panel-compact victory-panel">
+        <div class="panel-eyebrow">HEART OF THE CANOPY</div>
+        <h2 class="victory-title">HEARTWOOD AWAKENED</h2>
+        <p class="victory-quote">
+          "The sky-fracture closes. The rifts no longer scar the canopy—they breathe with it. Welcome home, Weaver."
+        </p>
+
+        <div id="victory-stats" class="victory-stats"></div>
+
+        <div class="victory-actions">
+          <button type="button" id="btn-victory-share" class="nav-btn nav-primary"><span>Copy Journey Record</span></button>
+          <button type="button" id="btn-victory-chapters" class="nav-btn"><span>Revisit Chapters</span></button>
+          <button type="button" id="btn-victory-menu" class="nav-btn nav-subtle"><span>Return to Main Menu</span></button>
+        </div>
+      </div>
+    </section>
+
+  </div>
+
+  <!-- ========================================================================
+       NEW JOURNEY CONFIRMATION MODAL
+       ======================================================================== -->
+  <div id="modal-confirm" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <div class="glass-panel modal-card">
+      <div class="panel-eyebrow">NEW JOURNEY</div>
+      <h3 id="confirm-title" class="modal-title">Reset Expedition Progress?</h3>
+      <p class="modal-desc">
+        Beginning a new journey will extinguish all discovered Wayshrines and Memory Echoes and return you to the Initiation Sanctum.
+      </p>
+      <div class="modal-actions">
+        <button type="button" id="btn-confirm-cancel" class="modal-btn">Cancel</button>
+        <button type="button" id="btn-confirm-accept" class="modal-btn modal-btn-danger">Begin Anew</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 100% Offline Vite Entry: Local Bundled Fonts + Game Engine (Zero External CDNs) -->
+  <script type="module">
+    import '@fontsource/cinzel/500.css';
+    import '@fontsource/cinzel/600.css';
+    import '@fontsource/cinzel/700.css';
+    import '@fontsource/cinzel/900.css';
+    import '@fontsource/inter/400.css';
+    import '@fontsource/inter/500.css';
+    import '@fontsource/inter/600.css';
+    import '@fontsource/inter/700.css';
+    import './js/main.js';
+  </script>
+</body>
+</html>

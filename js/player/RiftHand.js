@@ -1,0 +1,1139 @@
+import * as THREE from 'three';
+import { COLORS, getActivePalette } from '../core/Constants.js';
+
+const SPARK_COUNT = 28;
+const DEFAULT_GOLD = 0xffcf58;
+const DEFAULT_EMERALD = COLORS.RIFT_A || 0x36ffa4;
+const DEFAULT_SOLAR = COLORS.RIFT_B || 0xffc648;
+const DAMAGE_CRIMSON = 0xff3b30;
+
+// Pose data for public/assets/models/rift_hand.glb (measured from the mesh: wrist ring centre,
+// wrist->fingertip axis, back-of-hand direction, palm centre; all in raw model units).
+// `scale` and `mount` place it in the viewmodel rig (metres, rig-local).
+const CUSTOM_MODEL_FRAME = {
+  wrist: [-0.2829, -0.5238, -0.1578],
+  axis: [0.4567, 0.1118, 0.8826],
+  dorsal: [0.2244, 0.9455, -0.2359],
+  palm: [-0.2829 + 0.4567 * 0.42 - 0.2244 * 0.16, -0.5238 + 0.1118 * 0.42 - 0.9455 * 0.16, -0.1578 + 0.8826 * 0.42 + 0.2359 * 0.16],
+  scale: 0.175,
+  mount: [0.0, -0.006, 0.068],
+  idlePos: [0.28, -0.17, -0.62],
+  idleRot: [0.92, -0.30, 0.62],
+  channelPos: [0.21, -0.12, -0.60],
+  channelRot: [1.12, -0.38, 0.46],
+};
+
+function makeCanvas(w, h = w) {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  return c;
+}
+
+/**
+ * Creates a tapered, beveled armor plate geometry along -Z (length = 1, centered in X/Y)
+ * so finger phalanges and dorsal hand plates read as forged obsidian steel, not raw boxes.
+ */
+function createTaperedPlateGeo(wBack, wFront, hBack, hFront, length = 1.0) {
+  const geo = new THREE.BoxGeometry(1, 1, length, 1, 1, 2);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    // t = 0 at back (+length/2), t = 1 at tip (-length/2)
+    const t = 0.5 - z / length;
+    const w = wBack + (wFront - wBack) * t;
+    const h = hBack + (hFront - hBack) * t;
+    // Slight dorsal arch along top edge
+    const arch = y > 0 ? Math.sin(t * Math.PI) * h * 0.14 : 0;
+    pos.setXYZ(i, x * w, y * h + arch, z);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Verdant Rift v6.4 — Sculpted Obsidian & Gold Arcane Gauntlet (`RiftHand`).
+ *
+ * Designed to match the dark-steel/obsidian reference silhouette:
+ *  - Tapered matte-metallic obsidian vambrace, dorsal hand plate, and overlapping
+ *    beveled finger & thumb armor plates over a dark leather under-glove.
+ *  - Intricate HDR-emissive golden arcane sigil etched directly into the dorsal hand plate.
+ *  - 3D tilted floating golden rune-inscribed band orbiting the wrist cuff.
+ *  - Clean unobstructed idle pose; golden arcane cast flare & spark stream ignite on cast/hold.
+ *  - Full parity with `RenderPipeline`, `PostProcessStack`, `GameEngine`, `PlayerController`.
+ */
+export class RiftHand {
+  constructor(aspect = (typeof window !== 'undefined' ? window.innerWidth / Math.max(1, window.innerHeight) : 16 / 9)) {
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(54, Math.max(0.2, aspect || 1.777), 0.05, 12.0);
+    this.camera.position.set(0, 0, 0);
+
+    this._ownedGeos = [];
+    this._ownedMats = [];
+    this._ownedTex = [];
+
+    // Animation & state machine scalars (zero per-frame allocations)
+    this._elapsed = 0;
+    this._walkPhase = 0;
+    this._bobBlend = 0;
+    this._recoil = 0;
+    this._castFlash = 0;
+    this._fizzleShake = 0;
+    this._jumpKick = 0;
+    this._landDip = 0;
+    this._damageKick = 0;
+    this._bloomKick = 0;
+    this._transitPulse = 0;
+    this._prismTwist = 0;
+    this._interactPulse = 0;
+    this._channelBlend = 0;
+    this._isHolding = false;
+    this._isChanneling = false;
+    this._aimValid = false;
+    this._reducedMotion = false;
+    this._customModelAttached = false;
+    this._lastPalette = getActivePalette('default');
+    this.activeColorHex = this._lastPalette?.riftA ?? DEFAULT_EMERALD;
+
+    // Scratch colors
+    this._goldColor = new THREE.Color(DEFAULT_GOLD);
+    this._damageColor = new THREE.Color(DAMAGE_CRIMSON);
+    this._accentColor = new THREE.Color(this.activeColorHex);
+    this._targetAccent = new THREE.Color(this.activeColorHex);
+    this._tmpColor = new THREE.Color();
+
+    // Hero lower-right resting pose showing dorsal obsidian armor, gold sigil & tilted wrist rune band
+    this._idlePos = new THREE.Vector3(0.25, -0.20, -0.46);
+    this._idleRot = new THREE.Euler(0.30, -0.42, 0.34, 'YXZ');
+
+    // Raised casting / holding pose
+    this._channelPos = new THREE.Vector3(0.22, -0.15, -0.44);
+    this._channelRot = new THREE.Euler(0.46, -0.52, 0.42, 'YXZ');
+
+    this.rig = new THREE.Group();
+    this.group = this.rig;
+    this.proceduralPivot = new THREE.Group();
+    this.handPivot = new THREE.Group();
+    this._fingerPivots = [];
+    this._thumbPivot = null;
+    this._wristBandGroup = null;
+    this._wristBandMesh = null;
+    this._castOrb = null;
+    this._castRing = null;
+    this._sparkPoints = null;
+    this._sparkPosAttr = null;
+    this._sparkData = [];
+    this._wristLight = null;
+    this._dorsalMat = null;
+
+    this._setupLighting();
+    this._buildTextures();
+    this._buildGauntletMesh();
+    this._buildWristRuneBand();
+    this._buildCastVFX();
+
+    this.rig.position.copy(this._idlePos);
+    this.rig.rotation.copy(this._idleRot);
+    this.scene.add(this.rig);
+  }
+
+  _trackGeo(g) {
+    this._ownedGeos.push(g);
+    return g;
+  }
+
+  _trackMat(m) {
+    this._ownedMats.push(m);
+    return m;
+  }
+
+  _trackTex(t) {
+    this._ownedTex.push(t);
+    return t;
+  }
+
+  _setupLighting() {
+    // Soft forest-sky top fill + warm specular key + subtle rim so obsidian bevels gleam
+    const hemi = new THREE.HemisphereLight(0xd2e4d8, 0x161d19, 0.95);
+    const key = new THREE.DirectionalLight(0xfff1d6, 2.1);
+    key.position.set(1.4, 2.4, 1.5);
+    const rim = new THREE.DirectionalLight(0x88d4b8, 1.1);
+    rim.position.set(-2.2, 1.0, -0.8);
+    const wristLight = new THREE.PointLight(DEFAULT_GOLD, 1.15, 1.8, 1.8);
+    wristLight.position.set(0.24, -0.22, -0.34);
+
+    this.scene.add(hemi, key, rim, wristLight);
+    this._wristLight = wristLight;
+  }
+
+  // ===========================================================================
+  // PROCEDURAL TEXTURES (Dorsal Gold Arcane Sigil + 3D Wrist Rune Band)
+  // ===========================================================================
+  _buildTextures() {
+    this._dorsalMaps = this._createDorsalSigilTextures();
+    this._wristBandTex = this._createWristBandTexture(512, 96);
+    this._sparkTex = this._createSoftSparkTexture(64);
+    // Opaque-black-background copy of the rune strip, wrapping, for the GLB ring's emissive map
+    this._customRingTex = this._trackTex(this._wristBandTex.clone());
+    this._customRingTex.wrapS = THREE.RepeatWrapping;
+    this._customRingTex.needsUpdate = true;
+  }
+
+  _createDorsalSigilTextures() {
+    const size = 512;
+    const colC = makeCanvas(size, size);
+    const bumpC = makeCanvas(size, size);
+    const emiC = makeCanvas(size, size);
+
+    const cCtx = colC.getContext('2d');
+    const bCtx = bumpC.getContext('2d');
+    const eCtx = emiC.getContext('2d');
+
+    // Forged matte charcoal-obsidian steel with subtle brushed patina
+    const bg = cCtx.createLinearGradient(0, 0, size, size);
+    bg.addColorStop(0, '#25292e');
+    bg.addColorStop(0.5, '#181b1f');
+    bg.addColorStop(1, '#23272c');
+    cCtx.fillStyle = bg;
+    cCtx.fillRect(0, 0, size, size);
+
+    bCtx.fillStyle = '#888888';
+    bCtx.fillRect(0, 0, size, size);
+
+    eCtx.fillStyle = '#000000';
+    eCtx.fillRect(0, 0, size, size);
+
+    // Subtle forged armor plate seams & rivets
+    cCtx.strokeStyle = '#0c0e11';
+    cCtx.lineWidth = 4;
+    bCtx.strokeStyle = '#2a2a2a';
+    bCtx.lineWidth = 5;
+    for (const ctx of [cCtx, bCtx]) {
+      ctx.beginPath();
+      ctx.moveTo(96, 36); ctx.lineTo(132, size - 36);
+      ctx.moveTo(size - 96, 36); ctx.lineTo(size - 132, size - 36);
+      ctx.stroke();
+    }
+
+    // Intricate golden arcane sigil & vertical rune columns (matching reference)
+    const drawSigil = (ctx, color, lw) => {
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = lw;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+
+      const cx = size * 0.5;
+      const cy = size * 0.48;
+
+      // Central spear-axis running from knuckles down to wrist arrow
+      ctx.beginPath();
+      ctx.moveTo(cx, 72);
+      ctx.lineTo(cx, 438);
+      ctx.stroke();
+
+      // Wrist spearhead tip
+      ctx.beginPath();
+      ctx.moveTo(cx - 16, 412);
+      ctx.lineTo(cx, 444);
+      ctx.lineTo(cx + 16, 412);
+      ctx.stroke();
+
+      // Interlocking central arcane rings & crescent
+      ctx.beginPath();
+      ctx.arc(cx, cy - 18, 62, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(cx, cy - 18, 38, Math.PI * 0.15, Math.PI * 1.85);
+      ctx.stroke();
+
+      // Inner triangular alchemy crest
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - 78);
+      ctx.lineTo(cx + 52, cy + 16);
+      ctx.lineTo(cx - 52, cy + 16);
+      ctx.closePath();
+      ctx.stroke();
+
+      // Horizontal arcane crossbars below the ring
+      ctx.beginPath();
+      ctx.moveTo(cx - 46, cy + 44); ctx.lineTo(cx + 46, cy + 44);
+      ctx.moveTo(cx - 32, cy + 68); ctx.lineTo(cx + 32, cy + 68);
+      ctx.moveTo(cx - 22, cy + 92); ctx.lineTo(cx + 22, cy + 92);
+      ctx.stroke();
+
+      // Delicate side rune columns flanking the central crest
+      const sideGlyphs = [
+        [cx - 118, 130], [cx - 110, 188], [cx - 104, 248], [cx - 98, 306],
+        [cx + 118, 130], [cx + 110, 188], [cx + 104, 248], [cx + 98, 306],
+      ];
+      for (let i = 0; i < sideGlyphs.length; i++) {
+        const [gx, gy] = sideGlyphs[i];
+        ctx.beginPath();
+        if (i % 3 === 0) {
+          ctx.moveTo(gx - 12, gy - 14); ctx.lineTo(gx + 10, gy); ctx.lineTo(gx - 10, gy + 14);
+          ctx.moveTo(gx, gy - 16); ctx.lineTo(gx, gy + 16);
+        } else if (i % 3 === 1) {
+          ctx.moveTo(gx - 10, gy - 12); ctx.lineTo(gx + 12, gy - 12);
+          ctx.moveTo(gx, gy - 12); ctx.lineTo(gx - 8, gy + 14);
+          ctx.moveTo(gx + 4, gy); ctx.lineTo(gx + 12, gy + 12);
+        } else {
+          ctx.moveTo(gx, gy - 14); ctx.lineTo(gx + 10, gy); ctx.lineTo(gx, gy + 14); ctx.lineTo(gx - 10, gy);
+          ctx.closePath();
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+    };
+
+    drawSigil(bCtx, '#242424', 10);
+    drawSigil(cCtx, '#ffe285', 6.5);
+    eCtx.shadowColor = '#ffb92e';
+    eCtx.shadowBlur = 16;
+    drawSigil(eCtx, '#ffffff', 7.0);
+    eCtx.shadowBlur = 0;
+    drawSigil(eCtx, '#ffffff', 3.6);
+
+    const map = this._trackTex(new THREE.CanvasTexture(colC));
+    map.colorSpace = THREE.SRGBColorSpace;
+    const bumpMap = this._trackTex(new THREE.CanvasTexture(bumpC));
+    bumpMap.colorSpace = THREE.NoColorSpace;
+    const emissiveMap = this._trackTex(new THREE.CanvasTexture(emiC));
+    emissiveMap.colorSpace = THREE.SRGBColorSpace;
+
+    return { map, bumpMap, emissiveMap };
+  }
+
+  /**
+   * Wide wrap-around glowing golden rune strip for the 3D tilted wrist halo band.
+   */
+  _createWristBandTexture(w, h) {
+    const c = makeCanvas(w, h);
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, w, h);
+
+    // Subtle warm golden aura band
+    const vGrad = ctx.createLinearGradient(0, 0, 0, h);
+    vGrad.addColorStop(0.0, 'rgba(255, 200, 75, 0.0)');
+    vGrad.addColorStop(0.14, 'rgba(255, 214, 102, 0.85)');
+    vGrad.addColorStop(0.5, 'rgba(255, 195, 68, 0.24)');
+    vGrad.addColorStop(0.86, 'rgba(255, 214, 102, 0.85)');
+    vGrad.addColorStop(1.0, 'rgba(255, 200, 75, 0.0)');
+    ctx.fillStyle = vGrad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Crisp luminous top & bottom rim lines
+    ctx.shadowColor = '#ffb728';
+    ctx.shadowBlur = 8;
+    ctx.fillStyle = '#fff5cc';
+    ctx.fillRect(0, h * 0.14, w, 4);
+    ctx.fillRect(0, h * 0.86 - 4, w, 4);
+
+    // Ancient rune glyphs spaced cleanly around the full 360° circumference
+    ctx.strokeStyle = '#fff7d6';
+    ctx.lineWidth = 3.6;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    const count = 18;
+    const step = w / count;
+    const cy = h * 0.5;
+    for (let i = 0; i < count; i++) {
+      const x = i * step + step * 0.5;
+      const g = i % 6;
+      ctx.beginPath();
+      if (g === 0) {
+        ctx.moveTo(x - 6, cy - 16); ctx.lineTo(x + 7, cy - 4); ctx.lineTo(x - 6, cy + 16);
+        ctx.moveTo(x - 6, cy - 16); ctx.lineTo(x - 6, cy + 16);
+      } else if (g === 1) {
+        ctx.moveTo(x, cy - 17); ctx.lineTo(x, cy + 17);
+        ctx.moveTo(x - 8, cy - 6); ctx.lineTo(x + 8, cy - 14);
+        ctx.moveTo(x - 7, cy + 8); ctx.lineTo(x + 7, cy + 2);
+      } else if (g === 2) {
+        ctx.moveTo(x, cy - 16); ctx.lineTo(x + 8, cy); ctx.lineTo(x, cy + 16); ctx.lineTo(x - 8, cy);
+        ctx.closePath();
+      } else if (g === 3) {
+        ctx.moveTo(x - 7, cy + 16); ctx.lineTo(x, cy - 16); ctx.lineTo(x + 7, cy + 16);
+        ctx.moveTo(x - 5, cy + 3); ctx.lineTo(x + 5, cy + 3);
+      } else if (g === 4) {
+        ctx.moveTo(x - 7, cy - 15); ctx.lineTo(x + 7, cy - 15);
+        ctx.moveTo(x, cy - 15); ctx.lineTo(x, cy + 16);
+        ctx.moveTo(x - 6, cy + 2); ctx.lineTo(x + 6, cy + 14);
+      } else {
+        ctx.moveTo(x - 6, cy - 15); ctx.lineTo(x - 6, cy + 15);
+        ctx.moveTo(x + 6, cy - 15); ctx.lineTo(x + 6, cy + 15);
+        ctx.moveTo(x - 6, cy); ctx.lineTo(x + 6, cy - 8);
+      }
+      ctx.stroke();
+    }
+
+    const tex = this._trackTex(new THREE.CanvasTexture(c));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.needsUpdate = true;
+    return tex;
+  }
+
+  /** Concentric golden rune circle (outer ring, glyph band, hexagram, inner ring). */
+  _createPalmCircleTexture(size) {
+    const c = makeCanvas(size, size);
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, size, size);
+    ctx.translate(size / 2, size / 2);
+    const R = size * 0.46;
+    const stroke = (lw, fn) => {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 196, 70, 0.9)';
+      ctx.shadowColor = '#ffb22e';
+      ctx.shadowBlur = 8;
+      ctx.lineWidth = lw;
+      fn();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = 'rgba(255, 250, 225, 0.95)';
+      ctx.lineWidth = Math.max(1, lw * 0.4);
+      fn();
+      ctx.restore();
+    };
+    const circle = (r) => () => { ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.stroke(); };
+    stroke(3.2, circle(R));
+    stroke(1.8, circle(R * 0.86));
+    stroke(2.4, circle(R * 0.5));
+    stroke(1.6, circle(R * 0.2));
+    // Hexagram
+    stroke(1.8, () => {
+      for (let k = 0; k < 2; k++) {
+        ctx.beginPath();
+        for (let i = 0; i <= 3; i++) {
+          const a = (i / 3) * Math.PI * 2 + k * Math.PI / 3 - Math.PI / 2;
+          const x = Math.cos(a) * R * 0.84, y = Math.sin(a) * R * 0.84;
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        }
+        ctx.stroke();
+      }
+    });
+    // Glyph band between the two outer rings
+    stroke(1.6, () => {
+      for (let i = 0; i < 24; i++) {
+        const a = (i / 24) * Math.PI * 2;
+        ctx.save();
+        ctx.rotate(a);
+        ctx.translate(0, -R * 0.93);
+        ctx.beginPath();
+        const t = i % 4;
+        if (t === 0) { ctx.moveTo(-3, -3); ctx.lineTo(3, 3); ctx.moveTo(3, -3); ctx.lineTo(-3, 3); }
+        else if (t === 1) { ctx.moveTo(0, -4); ctx.lineTo(0, 4); ctx.moveTo(-3, -1); ctx.lineTo(3, -1); }
+        else if (t === 2) { ctx.arc(0, 0, 2.6, 0, Math.PI * 1.5); }
+        else { ctx.moveTo(-3, 3); ctx.lineTo(0, -3); ctx.lineTo(3, 3); }
+        ctx.stroke();
+        ctx.restore();
+      }
+    });
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  _createSoftSparkTexture(size) {
+    const c = makeCanvas(size, size);
+    const ctx = c.getContext('2d');
+    const half = size * 0.5;
+    const g = ctx.createRadialGradient(half, half, 1, half, half, half);
+    g.addColorStop(0, 'rgba(255, 254, 240, 1.0)');
+    g.addColorStop(0.30, 'rgba(255, 218, 108, 0.92)');
+    g.addColorStop(0.68, 'rgba(255, 172, 38, 0.32)');
+    g.addColorStop(1, 'rgba(255, 145, 18, 0.0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+
+    const tex = this._trackTex(new THREE.CanvasTexture(c));
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
+  // ===========================================================================
+  // 1. SCULPTED OBSIDIAN GAUNTLET GEOMETRY (Tapered Plates + Leather Under-Glove)
+  // ===========================================================================
+  _buildGauntletMesh() {
+    // Matte-metallic obsidian steel with sharp specular edge highlights
+    const obsidianSteelMat = this._trackMat(new THREE.MeshStandardMaterial({
+      color: 0x20242a,
+      roughness: 0.34,
+      metalness: 0.72,
+    }));
+
+    // Dorsal hand plate with glowing gold arcane sigil
+    const dorsalSigilMat = this._trackMat(new THREE.MeshStandardMaterial({
+      map: this._dorsalMaps.map,
+      bumpMap: this._dorsalMaps.bumpMap,
+      bumpScale: 0.014,
+      roughness: 0.36,
+      metalness: 0.68,
+      emissive: new THREE.Color(DEFAULT_GOLD),
+      emissiveMap: this._dorsalMaps.emissiveMap,
+      emissiveIntensity: 1.85,
+    }));
+    this._dorsalMat = dorsalSigilMat;
+
+    // Dark matte leather under-glove visible at joints & palm
+    const leatherMat = this._trackMat(new THREE.MeshStandardMaterial({
+      color: 0x111215,
+      roughness: 0.88,
+      metalness: 0.08,
+    }));
+
+    // Antique dark-bronze wrist collar accent
+    const bronzeCollarMat = this._trackMat(new THREE.MeshStandardMaterial({
+      color: 0x5c4b32,
+      roughness: 0.42,
+      metalness: 0.78,
+    }));
+
+    this.rig.add(this.proceduralPivot);
+    this.proceduralPivot.add(this.handPivot);
+
+    // --- Tapered Forearm Vambrace (extends cleanly off bottom-right edge) ---
+    const vambraceGeo = this._trackGeo(new THREE.CylinderGeometry(0.044, 0.058, 0.36, 12));
+    vambraceGeo.rotateX(Math.PI * 0.5);
+    const vambrace = new THREE.Mesh(vambraceGeo, obsidianSteelMat);
+    vambrace.position.set(0.0, -0.012, 0.21);
+    this.handPivot.add(vambrace);
+
+    const forePlateGeo = this._trackGeo(createTaperedPlateGeo(0.072, 0.062, 0.022, 0.018, 0.24));
+    const forePlate = new THREE.Mesh(forePlateGeo, obsidianSteelMat);
+    forePlate.position.set(0.0, 0.032, 0.19);
+    this.handPivot.add(forePlate);
+
+    // Sculpted bronze wrist cuff collar
+    const collarGeo = this._trackGeo(new THREE.CylinderGeometry(0.049, 0.052, 0.032, 16));
+    collarGeo.rotateX(Math.PI * 0.5);
+    const collar = new THREE.Mesh(collarGeo, bronzeCollarMat);
+    collar.position.set(0.0, -0.004, 0.052);
+    this.handPivot.add(collar);
+
+    // --- Anatomical Palm Core (matte leather under-glove) ---
+    const palmCoreGeo = this._trackGeo(createTaperedPlateGeo(0.078, 0.094, 0.036, 0.030, 0.118));
+    const palmCore = new THREE.Mesh(palmCoreGeo, leatherMat);
+    palmCore.position.set(0.0, -0.002, -0.026);
+    this.handPivot.add(palmCore);
+
+    // --- Sculpted Obsidian Dorsal Armor Plate with Glowing Gold Arcane Sigil ---
+    const dorsalGeo = this._trackGeo(createTaperedPlateGeo(0.080, 0.098, 0.018, 0.016, 0.114));
+    const dorsalPlate = new THREE.Mesh(dorsalGeo, dorsalSigilMat);
+    dorsalPlate.position.set(0.0, 0.019, -0.024);
+    this.handPivot.add(dorsalPlate);
+
+    // --- 4 Articulated Tapered Obsidian Fingers (3 phalanges each, natural curved poise) ---
+    const fingerSpecs = [
+      { x: -0.035, y: 0.009, z: -0.082, l1: 0.046, l2: 0.032, l3: 0.024, w: 0.018, spread:  0.07, curl: 0.24 }, // Index
+      { x: -0.012, y: 0.012, z: -0.086, l1: 0.052, l2: 0.036, l3: 0.026, w: 0.019, spread:  0.01, curl: 0.30 }, // Middle
+      { x:  0.012, y: 0.010, z: -0.083, l1: 0.048, l2: 0.033, l3: 0.024, w: 0.018, spread: -0.04, curl: 0.36 }, // Ring
+      { x:  0.034, y: 0.006, z: -0.076, l1: 0.039, l2: 0.027, l3: 0.020, w: 0.015, spread: -0.10, curl: 0.42 }, // Pinky
+    ];
+
+    const jointGeo = this._trackGeo(new THREE.SphereGeometry(0.0095, 8, 6));
+    const tipGeo = this._trackGeo(new THREE.ConeGeometry(0.0078, 1.0, 8));
+    tipGeo.rotateX(-Math.PI * 0.5);
+
+    for (let i = 0; i < fingerSpecs.length; i++) {
+      const fs = fingerSpecs[i];
+      const basePivot = new THREE.Group();
+      basePivot.position.set(fs.x, fs.y, fs.z);
+      basePivot.rotation.set(-fs.curl, fs.spread, 0);
+
+      // Knuckle guard
+      const knuckle = new THREE.Mesh(jointGeo, obsidianSteelMat);
+      knuckle.scale.set(1.15, 0.95, 1.0);
+      basePivot.add(knuckle);
+
+      // Proximal phalanx (leather under-cylinder + overlapping tapered obsidian plate)
+      const p1Geo = this._trackGeo(createTaperedPlateGeo(fs.w, fs.w * 0.86, fs.w * 0.88, fs.w * 0.78, fs.l1));
+      const p1 = new THREE.Mesh(p1Geo, obsidianSteelMat);
+      p1.position.set(0, 0.001, -fs.l1 * 0.5);
+      basePivot.add(p1);
+
+      const midPivot = new THREE.Group();
+      midPivot.position.set(0, 0, -fs.l1);
+      midPivot.rotation.x = -fs.curl * 1.15;
+
+      const j2 = new THREE.Mesh(jointGeo, leatherMat);
+      j2.scale.setScalar(0.82);
+      midPivot.add(j2);
+
+      const p2Geo = this._trackGeo(createTaperedPlateGeo(fs.w * 0.84, fs.w * 0.72, fs.w * 0.76, fs.w * 0.66, fs.l2));
+      const p2 = new THREE.Mesh(p2Geo, obsidianSteelMat);
+      p2.position.set(0, 0.001, -fs.l2 * 0.5);
+      midPivot.add(p2);
+
+      const tipPivot = new THREE.Group();
+      tipPivot.position.set(0, 0, -fs.l2);
+      tipPivot.rotation.x = -fs.curl * 0.85;
+
+      const tip = new THREE.Mesh(tipGeo, leatherMat);
+      tip.scale.set(fs.w * 46, fs.w * 42, fs.l3);
+      tip.position.z = -fs.l3 * 0.45;
+      tipPivot.add(tip);
+
+      midPivot.add(tipPivot);
+      basePivot.add(midPivot);
+      this.handPivot.add(basePivot);
+
+      this._fingerPivots.push({
+        base: basePivot,
+        mid: midPivot,
+        tip: tipPivot,
+        restCurl: fs.curl,
+        spread: fs.spread,
+      });
+    }
+
+    // --- Articulated Curved Obsidian Thumb (left side of right hand, matching reference) ---
+    const thumbPivot = new THREE.Group();
+    thumbPivot.position.set(-0.048, -0.006, -0.018);
+    thumbPivot.rotation.set(-0.18, 0.68, 0.28);
+
+    const t1Geo = this._trackGeo(createTaperedPlateGeo(0.022, 0.018, 0.019, 0.016, 0.046));
+    const t1 = new THREE.Mesh(t1Geo, obsidianSteelMat);
+    t1.position.z = -0.023;
+    thumbPivot.add(t1);
+
+    const tMid = new THREE.Group();
+    tMid.position.set(0, 0, -0.046);
+    tMid.rotation.set(-0.28, -0.14, 0);
+
+    const t2Geo = this._trackGeo(createTaperedPlateGeo(0.017, 0.012, 0.015, 0.011, 0.036));
+    const t2 = new THREE.Mesh(t2Geo, leatherMat);
+    t2.position.z = -0.018;
+    tMid.add(t2);
+
+    thumbPivot.add(tMid);
+    this.handPivot.add(thumbPivot);
+    this._thumbPivot = thumbPivot;
+  }
+
+  // ===========================================================================
+  // 2. 3D TILTED FLOATING GOLDEN RUNE BAND AROUND WRIST (Matches Reference!)
+  // ===========================================================================
+  _buildWristRuneBand() {
+    const bandGroup = new THREE.Group();
+    bandGroup.position.set(0.0, -0.006, 0.068);
+    // Iconic diagonal tilt around the obsidian wrist cuff
+    bandGroup.rotation.set(0.32, -0.16, 0.24);
+
+    // Open-ended 3D cylinder band so runes wrap cleanly around the wrist in true 3D
+    const bandGeo = this._trackGeo(new THREE.CylinderGeometry(0.088, 0.088, 0.034, 48, 1, true));
+    bandGeo.rotateX(Math.PI * 0.5);
+
+    const bandMat = this._trackMat(new THREE.MeshBasicMaterial({
+      map: this._wristBandTex,
+      color: new THREE.Color(DEFAULT_GOLD).multiplyScalar(1.75),
+      transparent: true,
+      opacity: 0.96,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    }));
+
+    const bandMesh = new THREE.Mesh(bandGeo, bandMat);
+    bandGroup.add(bandMesh);
+
+    this.rig.add(bandGroup);
+    this._wristBandGroup = bandGroup;
+    this._wristBandMesh = bandMesh;
+  }
+
+  // ===========================================================================
+  // 3. CLEAN CAST / CHANNELING VFX (Hidden at Idle, Ignites Only When Casting/Holding)
+  // ===========================================================================
+  _buildCastVFX() {
+    const orbGeo = this._trackGeo(new THREE.SphereGeometry(0.022, 14, 12));
+    const orbMat = this._trackMat(new THREE.MeshBasicMaterial({
+      color: new THREE.Color(0xfff4c8).multiplyScalar(2.0),
+      transparent: true,
+      opacity: 0.0,
+      toneMapped: false,
+    }));
+    const orb = new THREE.Mesh(orbGeo, orbMat);
+    orb.position.set(-0.022, -0.018, -0.14);
+    this.rig.add(orb);
+    this._castOrb = orb;
+
+    const ringGeo = this._trackGeo(new THREE.TorusGeometry(0.055, 0.0026, 8, 36));
+    const ringMat = this._trackMat(new THREE.MeshBasicMaterial({
+      color: new THREE.Color(DEFAULT_GOLD).multiplyScalar(1.75),
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false,
+    }));
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.position.set(-0.022, -0.018, -0.145);
+    this.rig.add(ring);
+    this._castRing = ring;
+
+    // Razor-sharp rotating golden arcane magic circle hovering off the palm (hidden at idle)
+    const circleTex = this._trackTex(this._createPalmCircleTexture(256));
+    const circleMat = this._trackMat(new THREE.MeshBasicMaterial({
+      map: circleTex,
+      color: new THREE.Color(DEFAULT_GOLD).multiplyScalar(2.2),
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
+    }));
+    const circleHolder = new THREE.Group();
+    circleHolder.position.set(-0.022, -0.018, -0.15);
+    const circle = new THREE.Mesh(this._trackGeo(new THREE.PlaneGeometry(0.17, 0.17)), circleMat);
+    circleHolder.add(circle);
+    circleHolder.visible = false;
+    this.rig.add(circleHolder);
+    this._palmCircle = circleHolder;
+    this._palmCircleDisc = circle;
+
+    // Pooled forward spark stream on cast/hold
+    const positions = new Float32Array(SPARK_COUNT * 3);
+    for (let i = 0; i < SPARK_COUNT; i++) {
+      this._sparkData.push({
+        age: i / SPARK_COUNT,
+        life: 0.42 + (i % 6) * 0.07,
+        angle: (i * 2.39996) % (Math.PI * 2),
+        radius: 0.014 + (i % 5) * 0.009,
+      });
+    }
+    const sGeo = this._trackGeo(new THREE.BufferGeometry());
+    const posAttr = new THREE.BufferAttribute(positions, 3);
+    posAttr.setUsage(THREE.DynamicDrawUsage);
+    sGeo.setAttribute('position', posAttr);
+
+    const sMat = this._trackMat(new THREE.PointsMaterial({
+      map: this._sparkTex,
+      color: new THREE.Color(DEFAULT_GOLD).multiplyScalar(1.8),
+      size: 0.030,
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      sizeAttenuation: true,
+      toneMapped: false,
+    }));
+    const pts = new THREE.Points(sGeo, sMat);
+    pts.frustumCulled = false;
+    pts.position.set(-0.022, -0.018, -0.14);
+    this.rig.add(pts);
+
+    this._sparkPoints = pts;
+    this._sparkPosAttr = posAttr;
+  }
+
+  // ===========================================================================
+  // PUBLIC API (Full Parity with RenderPipeline, GameEngine & PlayerController)
+  // ===========================================================================
+  render(renderer) {
+    if (!renderer) return;
+    const prevAutoClear = renderer.autoClear;
+    renderer.autoClear = false;
+    renderer.clearDepth();
+    renderer.render(this.scene, this.camera);
+    renderer.autoClear = prevAutoClear;
+  }
+
+  onResize(aspect) {
+    if (!Number.isFinite(aspect) || aspect <= 0.1) return;
+    this.camera.aspect = aspect;
+    this.camera.updateProjectionMatrix();
+  }
+
+  setEnvironment(envTexture) {
+    this.scene.environment = envTexture || null;
+    if ('environmentIntensity' in this.scene) {
+      this.scene.environmentIntensity = envTexture ? 0.72 : 1.0;
+    }
+  }
+
+  setReducedMotion(enabled) {
+    this._reducedMotion = Boolean(enabled);
+  }
+
+  /**
+   * Mounts a sculpted GLB gauntlet (public/assets/models/rift_hand.glb) in place of the
+   * procedural hand. The shipped Meshy-made gauntlet carries two primitives:
+   *   - `RiftHand_Armor`: hand + cuff, TEXCOORD_0 maps the dorsal plate to the gold sigil
+   *     (every other vertex sits at uv -1, which clamps to black = no glow).
+   *   - `RiftHand_Ring`:  the floating wrist ring, uv.x wraps around it for scrolling runes.
+   * The model is authored in its own space; `CUSTOM_MODEL_FRAME` describes it (wrist centre,
+   * wrist->fingers axis, back-of-hand direction) so we can pose it exactly like the
+   * procedural rig: fingers toward -Z, back of the hand toward +Y, wrist at the band.
+   * Any other GLB still works: unknown materials just get the obsidian treatment.
+   */
+  setCustomModel(glbRoot) {
+    if (!glbRoot) return;
+    const meshes = [];
+    glbRoot.traverse((o) => { if (o.isMesh && o.geometry) meshes.push(o); });
+    if (meshes.length === 0) return;
+
+    const F = CUSTOM_MODEL_FRAME;
+    const axis = new THREE.Vector3().fromArray(F.axis).normalize();
+    const dorsal = new THREE.Vector3().fromArray(F.dorsal).normalize();
+    const zM = axis.clone().negate();
+    const xM = new THREE.Vector3().crossVectors(dorsal, zM).normalize();
+    const basis = new THREE.Matrix4().makeBasis(xM, dorsal, zM).transpose();
+
+    const pivot = new THREE.Group();
+    pivot.name = 'RiftHandCustomModel';
+    const inner = new THREE.Group();
+    inner.quaternion.setFromRotationMatrix(basis);
+    inner.scale.setScalar(F.scale);
+    // Wrist centre of the model lands where the procedural wrist band sits
+    const wrist = new THREE.Vector3().fromArray(F.wrist);
+    const off = wrist.clone().applyMatrix4(basis).multiplyScalar(F.scale);
+    inner.position.set(F.mount[0] - off.x, F.mount[1] - off.y, F.mount[2] - off.z);
+    pivot.add(inner);
+
+    const armorMat = this._trackMat(new THREE.MeshStandardMaterial({
+      color: 0x16191e,
+      roughness: 0.34,
+      metalness: 0.82,
+      emissive: new THREE.Color(DEFAULT_GOLD),
+      emissiveMap: this._dorsalMaps.emissiveMap,
+      emissiveIntensity: 2.2,
+      bumpMap: this._dorsalMaps.bumpMap,
+      bumpScale: 0.6,
+    }));
+    const ringMat = this._trackMat(new THREE.MeshStandardMaterial({
+      color: 0xc99a3c,
+      roughness: 0.26,
+      metalness: 1.0,
+      emissive: new THREE.Color(DEFAULT_GOLD),
+      emissiveMap: this._customRingTex,
+      emissiveIntensity: 1.3,
+    }));
+    this._customArmorMat = armorMat;
+    this._customRingMat = ringMat;
+
+    for (let i = 0; i < meshes.length; i++) {
+      const src = meshes[i];
+      const name = (Array.isArray(src.material) ? src.material[0]?.name : src.material?.name) || '';
+      const isRing = /ring/i.test(name);
+      const m = new THREE.Mesh(src.geometry, isRing ? ringMat : armorMat);
+      m.frustumCulled = false;
+      inner.add(m);
+      if (isRing) this._customRingMesh = m;
+    }
+
+    // Palm centre (model space) drives where the cast orb, magic circle and sparks ignite
+    const palm = new THREE.Vector3().fromArray(F.palm).applyMatrix4(basis).multiplyScalar(F.scale).add(inner.position);
+    for (const o of [this._castOrb, this._castRing, this._sparkPoints]) {
+      if (o) o.position.copy(palm);
+    }
+    if (this._palmCircle) {
+      this._palmCircle.position.copy(palm);
+      this._palmCircle.position.y -= 0.035;
+      this._palmCircle.rotation.set(-Math.PI * 0.5, 0, 0);
+    }
+    // Sparks stream off the palm (rig -Y) instead of along the fingers
+    if (this._sparkPoints) this._sparkPoints.rotation.set(-Math.PI * 0.5, 0, 0);
+    if (this._castOrb) this._castOrb.position.y -= 0.03;
+
+    // Hero framing for the sculpted gauntlet: back of the hand toward the camera, fingers
+    // raised up-left, wrist ring low in the lower-right corner (matches the reference shot).
+    this._idlePos.fromArray(F.idlePos);
+    this._idleRot.set(F.idleRot[0], F.idleRot[1], F.idleRot[2], 'YXZ');
+    this._channelPos.fromArray(F.channelPos);
+    this._channelRot.set(F.channelRot[0], F.channelRot[1], F.channelRot[2], 'YXZ');
+
+    if (this._customPivot) this.rig.remove(this._customPivot);
+    this._customPivot = pivot;
+    this._customModelAttached = true;
+    this.proceduralPivot.visible = false;
+    if (this._wristBandGroup) this._wristBandGroup.visible = false;
+    this.rig.add(pivot);
+  }
+
+  setPalette(palette) {
+    if (!palette) return;
+    this._lastPalette = palette;
+    if (typeof palette.riftA === 'number') {
+      this.activeColorHex = palette.riftA;
+      this._targetAccent.setHex(palette.riftA);
+    }
+  }
+
+  setHolding(isHolding) {
+    this._isHolding = Boolean(isHolding);
+  }
+
+  setChanneling(isChanneling) {
+    this._isChanneling = Boolean(isChanneling);
+  }
+
+  setAimingPortalable(isValid) {
+    this._aimValid = Boolean(isValid);
+  }
+
+  triggerCast(colorKey = 'primary') {
+    this._recoil = 1.0;
+    this._castFlash = 1.0;
+    this._resolveAccent(colorKey);
+  }
+
+  triggerFire(colorKey) {
+    this.triggerCast(colorKey);
+  }
+
+  fire(colorKey) {
+    this.triggerCast(colorKey);
+  }
+
+  triggerFizzle() {
+    this._fizzleShake = 1.0;
+  }
+
+  triggerGrab() {
+    this._isHolding = true;
+    this._interactPulse = 0.85;
+    this._recoil = Math.max(this._recoil, 0.30);
+  }
+
+  triggerRelease() {
+    this._isHolding = false;
+    this._recoil = Math.max(this._recoil, 0.25);
+  }
+
+  triggerJump() {
+    this._jumpKick = 1.0;
+  }
+
+  triggerLand(impact = 0.7) {
+    const clamped = Math.max(0.2, Math.min(1.5, Number(impact) || 0.7));
+    this._landDip = Math.max(this._landDip, clamped);
+  }
+
+  triggerInteractPulse() {
+    this._interactPulse = 1.0;
+    this._castFlash = Math.max(this._castFlash, 0.45);
+  }
+
+  triggerPrismRotate(totalRotDelta = 0, isDiscreteStep = false) {
+    const d = Number(totalRotDelta) || 0;
+    const step = isDiscreteStep ? (d >= 0 ? 0.38 : -0.38) : Math.max(-0.45, Math.min(0.45, d * 1.2));
+    this._prismTwist = Math.max(-0.5, Math.min(0.5, this._prismTwist + step));
+    if (isDiscreteStep) this._interactPulse = Math.max(this._interactPulse, 0.35);
+  }
+
+  triggerTransit(colorKey = 'primary') {
+    this._resolveAccent(colorKey);
+    this._transitPulse = 1.0;
+    this._castFlash = Math.max(this._castFlash, 0.85);
+  }
+
+  triggerDamage() {
+    this._damageKick = 1.0;
+    this._fizzleShake = Math.max(this._fizzleShake, 0.85);
+  }
+
+  triggerBloomStrike() {
+    this._bloomKick = 1.0;
+    this._damageKick = Math.max(this._damageKick, 0.72);
+    this._fizzleShake = 1.0;
+  }
+
+  update(dt, arg1 = 0, arg2 = true, arg3 = false, arg4 = null, arg5 = null) {
+    const safeDt = Math.min(0.05, Math.max(0.0001, Number(dt) || 0.016));
+    this._elapsed += safeDt;
+
+    let moveSpeed = 0;
+    let isGrounded = true;
+    let isHolding = this._isHolding;
+    let reducedMotion = this._reducedMotion;
+
+    if (arg1 && typeof arg1 === 'object') {
+      moveSpeed = Number(arg1.speed ?? arg1.moveSpeed ?? 0);
+      isGrounded = arg1.grounded !== undefined ? Boolean(arg1.grounded) : true;
+      if (arg1.holding !== undefined || arg1.isHolding !== undefined) {
+        isHolding = Boolean(arg1.holding ?? arg1.isHolding);
+      }
+      if (arg1.reducedMotion !== undefined) reducedMotion = Boolean(arg1.reducedMotion);
+      if (arg1.aimValid !== undefined) this._aimValid = Boolean(arg1.aimValid);
+      if (arg1.activeColor) this._resolveAccent(arg1.activeColor);
+    } else {
+      moveSpeed = Number(arg1) || 0;
+      if (typeof arg2 === 'boolean') isGrounded = arg2;
+      if (typeof arg3 === 'boolean') isHolding = arg3;
+      if (arg4) this._resolveAccent(arg4);
+      if (typeof arg5 === 'boolean') reducedMotion = arg5;
+    }
+
+    this._isHolding = isHolding;
+    this._reducedMotion = reducedMotion;
+
+    // Decay transient impulses
+    this._recoil = Math.max(0, this._recoil - safeDt * 3.8);
+    this._castFlash = Math.max(0, this._castFlash - safeDt * 1.55);
+    this._fizzleShake = Math.max(0, this._fizzleShake - safeDt * 4.5);
+    this._jumpKick = Math.max(0, this._jumpKick - safeDt * 4.2);
+    this._landDip = Math.max(0, this._landDip - safeDt * 5.0);
+    this._damageKick = Math.max(0, this._damageKick - safeDt * 3.4);
+    this._bloomKick = Math.max(0, this._bloomKick - safeDt * 3.0);
+    this._transitPulse = Math.max(0, this._transitPulse - safeDt * 2.2);
+    this._interactPulse = Math.max(0, this._interactPulse - safeDt * 3.6);
+    this._prismTwist *= Math.max(0, 1.0 - safeDt * 7.0);
+
+    const wantChannel = (this._isHolding || this._isChanneling || this._castFlash > 0.14) ? 1.0 : 0.0;
+    this._channelBlend += (wantChannel - this._channelBlend) * Math.min(1, safeDt * 7.5);
+    const cSmooth = this._channelBlend * this._channelBlend * (3 - 2 * this._channelBlend);
+    const motionScale = reducedMotion ? 0.28 : 1.0;
+
+    const movingFactor = isGrounded ? Math.min(1, moveSpeed / 6.2) : 0;
+    this._bobBlend += (movingFactor - this._bobBlend) * Math.min(1, safeDt * 8.0);
+    this._walkPhase += safeDt * (3.2 + movingFactor * 6.8);
+
+    const bobX = Math.cos(this._walkPhase) * 0.009 * this._bobBlend * motionScale;
+    const bobY = Math.abs(Math.sin(this._walkPhase)) * 0.011 * this._bobBlend * motionScale;
+    const breatheY = Math.sin(this._elapsed * 1.75) * 0.0038 * motionScale;
+    const fizzleX = this._fizzleShake > 0 ? Math.sin(this._elapsed * 58.0) * 0.015 * this._fizzleShake * motionScale : 0;
+    const jumpY = Math.sin(this._jumpKick * Math.PI) * 0.022 * motionScale;
+    const landY = -Math.sin(Math.min(1, this._landDip) * Math.PI) * 0.032 * Math.min(1.3, this._landDip) * motionScale;
+    const hitJolt = Math.max(this._damageKick, this._bloomKick);
+
+    this.rig.position.lerpVectors(this._idlePos, this._channelPos, cSmooth);
+    this.rig.position.x += bobX + fizzleX + hitJolt * 0.02 * motionScale;
+    this.rig.position.y += breatheY - bobY + jumpY + landY + this._recoil * 0.014 - hitJolt * 0.024 * motionScale;
+    this.rig.position.z += this._recoil * 0.048 - this._interactPulse * 0.020 * motionScale + hitJolt * 0.032 * motionScale;
+
+    this.rig.rotation.set(
+      this._idleRot.x + (this._channelRot.x - this._idleRot.x) * cSmooth + this._recoil * 0.12 - hitJolt * 0.16 * motionScale,
+      this._idleRot.y + (this._channelRot.y - this._idleRot.y) * cSmooth,
+      this._idleRot.z + (this._channelRot.z - this._idleRot.z) * cSmooth - bobX * 1.2 + this._prismTwist * motionScale - hitJolt * 0.20 * motionScale,
+      'YXZ'
+    );
+
+    // Subtle finger articulation (natural curled poise at idle, splays open on cast/hold)
+    for (let i = 0; i < this._fingerPivots.length; i++) {
+      const f = this._fingerPivots[i];
+      const curl = f.restCurl * (1.0 - cSmooth * 0.65) - this._castFlash * 0.08;
+      f.base.rotation.x = -curl;
+      f.base.rotation.y = f.spread * (1.0 + cSmooth * 0.6);
+      f.mid.rotation.x = -curl * 1.1;
+      f.tip.rotation.x = -curl * 0.8;
+    }
+
+    // Continuously rotate the 3D tilted golden wrist rune band
+    const spinBoost = 1.0 + cSmooth * 1.8 + this._castFlash * 3.0 + this._transitPulse * 3.5;
+    if (this._wristBandTex && this._wristBandGroup) {
+      this._wristBandTex.offset.x = (this._wristBandTex.offset.x + safeDt * 0.14 * spinBoost) % 1;
+      this._wristBandGroup.rotation.x = 0.32 + Math.sin(this._elapsed * 1.5) * 0.04 * motionScale;
+    }
+
+    if (this._customModelAttached) {
+      if (this._customRingTex) {
+        this._customRingTex.offset.x = (this._customRingTex.offset.x + safeDt * 0.22 * spinBoost) % 1;
+      }
+      if (this._customArmorMat) {
+        this._customArmorMat.emissiveIntensity = 2.0 + (this._aimValid ? 0.4 : 0) + cSmooth * 0.7 + this._castFlash * 1.4;
+      }
+      if (this._customRingMat) {
+        this._customRingMat.emissiveIntensity = 1.2 + cSmooth * 1.0 + this._castFlash * 1.8 + this._transitPulse * 1.5;
+      }
+    }
+
+    // Pulse dorsal gold sigil brighter on cast / aiming at Moonstone
+    if (this._dorsalMat) {
+      this._dorsalMat.emissiveIntensity = 1.75 + (this._aimValid ? 0.35 : 0) + cSmooth * 0.55 + this._castFlash * 1.1;
+    }
+
+    this._accentColor.lerp(this._targetAccent, Math.min(1, safeDt * 8.0));
+    const activePower = Math.max(cSmooth, this._castFlash, this._transitPulse * 0.85);
+
+    // Cast orb & ring stay invisible at idle and ignite cleanly on cast/hold
+    if (this._castOrb && this._castRing) {
+      const vis = activePower > 0.02;
+      this._castOrb.visible = vis;
+      this._castRing.visible = vis;
+      if (vis) {
+        const pulse = 1.0 + Math.sin(this._elapsed * 7.0) * 0.12 + this._castFlash * 0.35;
+        this._castOrb.scale.setScalar((0.35 + activePower * 0.85) * pulse);
+        this._castOrb.material.opacity = activePower * 0.92;
+        this._castRing.scale.setScalar(0.55 + activePower * 0.65 + this._castFlash * 0.2);
+        this._castRing.material.opacity = activePower * 0.85;
+        this._castRing.rotation.z -= safeDt * 2.4;
+      }
+    }
+
+    if (this._palmCircle) {
+      const vis = activePower > 0.03;
+      this._palmCircle.visible = vis;
+      if (vis) {
+        const open = Math.min(1, activePower * 1.25);
+        const s = (0.55 + open * 0.55 + this._castFlash * 0.25) * (reducedMotion ? 1.0 : 1.0 + Math.sin(this._elapsed * 5.0) * 0.03);
+        this._palmCircle.scale.setScalar(s);
+        this._palmCircleDisc.rotation.z += safeDt * (1.2 + this._castFlash * 5.0) * (reducedMotion ? 0.35 : 1.0);
+        this._palmCircleDisc.material.opacity = Math.min(1, open * 0.95);
+      }
+    }
+
+    if (this._wristLight) {
+      // The sculpted gauntlet is metallic and close to this light: keep it a subtle gold rim so the
+      // obsidian armor does not read as solid gold in dark zones.
+      this._wristLight.intensity = this._customModelAttached
+        ? 0.35 + activePower * 0.9 + this._castFlash * 1.0 + hitJolt * 1.2
+        : 1.05 + activePower * 1.6 + this._castFlash * 1.2 + hitJolt * 1.4;
+      this._tmpColor.copy(this._goldColor).lerp(this._accentColor, Math.max(this._castFlash * 0.35, this._transitPulse * 0.55));
+      if (hitJolt > 0.02) this._tmpColor.lerp(this._damageColor, Math.min(1, hitJolt * 0.85));
+      this._wristLight.color.copy(this._tmpColor);
+    }
+
+    if (this._sparkPoints && this._sparkPosAttr) {
+      const sparkAlpha = Math.max(0, Math.min(1, activePower * 0.92));
+      this._sparkPoints.material.opacity = sparkAlpha;
+      this._sparkPoints.visible = sparkAlpha > 0.02;
+
+      if (sparkAlpha > 0.02) {
+        const arr = this._sparkPosAttr.array;
+        for (let i = 0; i < SPARK_COUNT; i++) {
+          const sp = this._sparkData[i];
+          sp.age += safeDt * (0.9 + activePower * 1.5 + this._castFlash * 2.2);
+          if (sp.age >= sp.life) sp.age -= sp.life;
+          const t = sp.age / sp.life;
+          const swirl = sp.angle + t * 4.0 + this._elapsed * 1.5;
+          const spread = sp.radius * (1.0 + t * 1.4) * (1.0 - t * 0.35);
+          arr[i * 3] = Math.cos(swirl) * spread;
+          arr[i * 3 + 1] = Math.sin(swirl) * spread;
+          arr[i * 3 + 2] = -t * (0.44 + this._castFlash * 0.30);
+        }
+        this._sparkPosAttr.needsUpdate = true;
+      }
+    }
+  }
+
+  _resolveAccent(colorKey) {
+    const pal = this._lastPalette || getActivePalette('default');
+    let hex = pal.riftA || DEFAULT_EMERALD;
+    if (typeof colorKey === 'number') {
+      hex = colorKey;
+    } else if (colorKey === 'secondary' || colorKey === 'yellow' || colorKey === 'orange' || colorKey === 'B') {
+      hex = pal.riftB || DEFAULT_SOLAR;
+    }
+    this.activeColorHex = hex;
+    this._targetAccent.setHex(hex);
+  }
+
+  dispose() {
+    for (let i = 0; i < this._ownedGeos.length; i++) this._ownedGeos[i].dispose();
+    for (let i = 0; i < this._ownedMats.length; i++) this._ownedMats[i].dispose();
+    for (let i = 0; i < this._ownedTex.length; i++) this._ownedTex[i].dispose();
+    this._ownedGeos.length = 0;
+    this._ownedMats.length = 0;
+    this._ownedTex.length = 0;
+    this._fingerPivots.length = 0;
+    this._sparkData.length = 0;
+    this._dorsalMat = null;
+  }
+}

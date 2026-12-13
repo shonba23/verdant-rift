@@ -1,0 +1,8 @@
+node_modules/
+dist/
+release/
+venv/
+tests/ai/reports/
+test-results/
+*.log
+.DS_Store

@@ -1,0 +1,31 @@
+// Chapter II-B: bend the Solar Beam through rifts to wither Blooms and power two receivers, then seat two relics.
+bot.start(6); bot.wait(0.5);
+say('east slab', bot.fire('green', 11.69, 1.2, -9.2));
+bot.walkTo(-6.0, -3.5, { maxSec: 6 }); bot.settle(); say('west slab', bot.fire('yellow', -6.8, 1.2, -14.89)); bot.walkTo(-2.0, -3.5, { maxSec: 4 }); bot.settle();
+bot.wait(2.0);
+const blooms = () => bot.W.turrets.filter(t => t.zoneId === bot.W.activeZone.zoneId).map(t => (t.tipped || t.disabled) ? 'X' : 'alive').join(',');
+say('after beam 1', bot.info().receivers, 'blooms', blooms());
+const g1 = bot.W.doors.find(d => d.requiredChannels.includes('c2b_stage1'));
+if (!g1.isActive) return 'FAIL: stage-1 gate closed ' + JSON.stringify(bot.info());
+bot.state.sneak = true;
+bot.walkTo(0, -14.5, { maxSec: 6 }); bot.walkTo(0, -16.4, { maxSec: 4 }); bot.settle();
+if (!bot.grab(0, 0.58, -17.6)) return 'FAIL: grab relic 1';
+bot.walkTo(-2.4, -18.0, { maxSec: 4 }); bot.walkTo(-2.4, -21.0, { maxSec: 4 }); bot.walkTo(-1.0, -24.0, { maxSec: 4 }); bot.settle();
+say('aim back at divider slab', bot.ray(0, 4.2, -16.11).slice(0, 1));
+say('north slab', bot.fire('yellow', 0, 4.2, -16.11));
+bot.wait(2.5);
+say('after beam 2', bot.info().receivers, 'blooms', blooms());
+const g2 = bot.W.doors.find(d => d.requiredChannels.includes('c2b_dais'));
+if (!g2.isActive) return 'FAIL: dais gate closed ' + JSON.stringify(bot.info());
+bot.walkTo(-8.5, -28.0, { maxSec: 8 }); bot.walkTo(-8.5, -36.0, { maxSec: 8 }); bot.walkTo(-8.5, -39.5, { maxSec: 6 });
+say('north room', bot.info().local);
+say('relic 1 -> b', bot.dropAt(-4.8, -43.2));
+if (!bot.info().buttons.includes('c2b_exit_b:1')) return 'FAIL: pedestal b ' + JSON.stringify(bot.info());
+if (!bot.grab(-8.4, 0.58, -44.2)) return 'FAIL: grab relic 2';
+bot.walkTo(-8.4, -46.3, { maxSec: 4 }); bot.walkTo(7.3, -46.3, { maxSec: 10 });
+say('relic 2 -> a', bot.dropAt(7.3, -43.2));
+bot.wait(1.0);
+if (!bot.info().exitOpen) return 'FAIL: exit closed ' + JSON.stringify(bot.info());
+bot.walkTo(0, -46.5, { maxSec: 6 }); bot.walkTo(0, -52, { maxSec: 8 }); bot.state.sneak = false; await bot.pause(1500);
+for (let i = 0; i < 20 && bot.info().zone === 6; i++) { await bot.pause(200); bot.walkTo(0, -60, { maxSec: 1 }); }
+return bot.info().zone === 7 ? 'PASS' : 'FAIL: zone 7 never activated ' + JSON.stringify(bot.info());

@@ -1,0 +1,58 @@
+// Chapter III-A: re-aim one Sunbeam Bridge through rifts to span four gaps (pier, obelisk, sky sanctuary, gatehouse).
+bot.start(7); bot.wait(0.5);
+const bridgeInfo = () => { const b = bot.W.bridges.find(x => x.zoneId === bot.W.activeZone.zoneId); return b ? { segs: (b._colliders || b.colliders || b._colliderEntries || []).length } : null; };
+bot.walkTo(-4.8, -7.3, { maxSec: 6 });
+// Aim above the beam walkway (it is solid and blocks low shots).
+say('M1', bot.fire('yellow', -4.8, 1.0, -21.69));
+say('S0', bot.fire('green', 11.69, 1.9, -9.8));
+bot.wait(1.0);
+const colsNear = (x, z) => bot.W.physics._allColliders().filter(c => c.isBridge).map(c => [c.box.min.toArray().map(v => +v.toFixed(2)), c.box.max.toArray().map(v => +v.toFixed(2))]);
+say('bridge colliders', colsNear());
+bot.walkTo(-4.8, -13.0, { maxSec: 6, jump: true }); // Walk the bridge's east lane past the M1 slab (walking into the slab's rift sends you back).
+bot.walkTo(-3.1, -15.0, { maxSec: 6, tol: 0.2 }); bot.walkTo(-3.1, -24.0, { maxSec: 6, tol: 0.2 }); bot.settle();
+say('pier', bot.info().local);
+say('near', bot.W.physics._allColliders().filter(c => { const b=c.box, o=bot.W.activeZone.origin||{x:0,y:0,z:0}; const p=bot.P.position; return b.max.x>p.x-0.6 && b.min.x<p.x+0.6 && b.max.y>p.y+0.05 && b.min.y<p.y+1.8 && b.max.z>p.z-0.8 && b.min.z<p.z+0.6; }).map(c => [c.box.min.toArray().map(v=>+v.toFixed(2)), c.box.max.toArray().map(v=>+v.toFixed(2)), c.type, c.isBridge, c.solid])); say('abs', bot.P.position.toArray());
+if (bot.info().local[2] > -22 || bot.info().local[1] < -0.5) return 'FAIL: tier-1 bridge crossing ' + JSON.stringify(bot.info());
+bot.walkTo(-10.0, -22.7, { maxSec: 6 }); bot.walkTo(-10.0, -30.0, { maxSec: 6 }); bot.settle();
+say('west terrace', bot.info().local);
+if (bot.info().local[1] < 3.4) return 'FAIL: stairs ' + JSON.stringify(bot.info());
+bot.walkTo(-5.6, -29.0, { maxSec: 4 });
+say('M2', bot.fire('yellow', 5.2, 4.3, -29.0)); bot.wait(0.5);
+bot.walkTo(1.0, -27.3, { maxSec: 6, tol: 0.2 }); bot.walkTo(7.0, -27.3, { maxSec: 4, tol: 0.2 });
+bot.walkTo(8.0, -29.0, { maxSec: 3 }); bot.settle();
+say('obelisk', bot.info().local);
+if (bot.info().local[0] < 5.5 || bot.info().local[1] < 3.4) return 'FAIL: tier-2 bridge ' + JSON.stringify(bot.info());
+say('grab1', bot.grab(8.8, 4.18, -28.2));
+bot.walkTo(6.2, -27.3, { maxSec: 4, tol: 0.2 }); bot.walkTo(1.0, -27.3, { maxSec: 4, tol: 0.2 });
+bot.walkTo(-5.6, -29.6, { maxSec: 6 }); bot.settle();
+say('back west', bot.info().local);
+say('drop lift', bot.dropAt(-9.4, -33.6, 3.6)); bot.wait(1.5);
+say('after drop', bot.info().buttons);
+const lift = bot.W.platforms.find(p => p.zoneId === bot.W.activeZone.zoneId);
+const liftY = () => lift.position.y - bot.wx(0,0,0).y;
+for (let i = 0; i < 4000 && liftY() > 3.45; i++) bot.step(1);
+bot.walkTo(-6.2, -33.8, { maxSec: 3, tol: 0.3 });
+for (let i = 0; i < 4000 && liftY() < 6.9; i++) bot.step(1);
+say('lift top', bot.info().local, liftY().toFixed(2));
+bot.walkTo(-6.2, -29.5, { maxSec: 3, jump: true }); bot.settle();
+say('balcony', bot.info().local);
+if (bot.info().local[1] < 7.0) return 'FAIL: high balcony ' + JSON.stringify(bot.info());
+bot.walkTo(-5.2, -28.5, { maxSec: 3 });
+say('M3', bot.fire('yellow', 5.2, 7.9, -28.5)); bot.wait(0.5);
+bot.walkTo(1.0, -27.3 + 0.5, { maxSec: 6, tol: 0.2 }); bot.walkTo(7.0, -26.8, { maxSec: 4, tol: 0.2 }); bot.settle();
+say('high sanctuary', bot.info().local);
+if (bot.info().local[0] < 5.5 || bot.info().local[1] < 7.0) return 'FAIL: tier-3 bridge ' + JSON.stringify(bot.info());
+if (!bot.grab(8.8, 7.78, -28.5)) return 'FAIL: grab relic 2';
+bot.walkTo(6.2, -26.8, { maxSec: 4, tol: 0.2 }); bot.walkTo(-6.0, -26.8, { maxSec: 6, tol: 0.3 }); bot.settle();
+bot.walkTo(-8.0, -31.3, { maxSec: 4 }); bot.plunge(-8.0, -33.6); bot.settle();
+say('terrace again', bot.info().local, bot.info().held);
+bot.walkTo(-3.0, -33.6, { maxSec: 4 }); bot.walkTo(1.6, -33.0, { maxSec: 4 }); bot.settle();
+say('M4', bot.fire('yellow', 0, 4.4, -45.2)); bot.wait(0.5);
+bot.walkTo(1.6, -45.0, { maxSec: 6, tol: 0.2 }); bot.walkTo(1.6, -48.0, { maxSec: 3, tol: 0.2 }); bot.settle();
+say('gatehouse', bot.info().local, bot.info().held);
+if (bot.info().local[2] > -45.6 || bot.info().local[1] < 3.4) return 'FAIL: tier-4 bridge ' + JSON.stringify(bot.info());
+say('drop exit', bot.dropAt(0, -50.2, 3.6)); bot.wait(1.5);
+if (!bot.info().exitOpen) return 'FAIL: exit closed ' + JSON.stringify(bot.info());
+bot.walkTo(0, -56, { maxSec: 6 }); await bot.pause(1500);
+for (let i = 0; i < 20 && bot.info().zone === 7; i++) { await bot.pause(200); bot.walkTo(0, -74, { maxSec: 1 }); }
+return bot.info().zone === 8 ? 'PASS' : 'FAIL: zone 8 never activated ' + JSON.stringify(bot.info());

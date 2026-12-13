@@ -1,0 +1,1974 @@
+import * as THREE from 'three';
+import { Entity } from './Entity.js';
+import { PHYSICS, COLORS, getActivePalette } from '../core/Constants.js';
+
+const MAX_BRIDGE_SEGMENTS = 4;
+const MAX_AETHER_SEGMENTS = 4;
+const FLYING_PETAL_COUNT = 12;
+// Blooms guard their own courtyard. A longer reach let them snipe players in neighbouring rooms
+// through archways (Trial V mezzanine Bloom hit the entry atrium from ~22 m away).
+const BLOOM_SIGHT_RANGE = 16.0;
+
+// Wayshrines are sanctuaries: Blooms never fire at a player standing inside a shrine's activation
+// circle, so respawning can never drop you straight into a firing line.
+function isInsideWayshrineSanctuary(p, world) {
+  const shrines = world.wayshrines;
+  if (!shrines) return false;
+  for (let i = 0; i < shrines.length; i++) {
+    const w = shrines[i];
+    const r = w.activationRadius ?? 3.1;
+    const dx = p.x - w.position.x, dz = p.z - w.position.z, dy = p.y - w.position.y;
+    if (dx * dx + dz * dz <= r * r && Math.abs(dy) < 2.4) return true;
+  }
+  return false;
+}
+
+const CHRONOS_VERTEX = `
+  varying vec3 vNormalView;
+  varying vec3 vViewDir;
+  varying vec3 vLocalPos;
+  void main() {
+    vLocalPos = position;
+    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+    vNormalView = normalize(normalMatrix * normal);
+    vViewDir = normalize(-mvPos.xyz);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const CHRONOS_FRAGMENT = `
+  uniform float uTime;
+  uniform vec3 uColor;
+  uniform float uActive;
+  varying vec3 vNormalView;
+  varying vec3 vViewDir;
+  varying vec3 vLocalPos;
+
+  void main() {
+    float ndotv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
+    float fresnel = pow(1.0 - ndotv, 2.2);
+
+    float latBands = smoothstep(0.82, 0.98, abs(sin(vLocalPos.y * 5.2 - uTime * 1.4)));
+    float merBands = smoothstep(0.92, 0.99, abs(sin(atan(vLocalPos.z, vLocalPos.x) * 6.0 + uTime * 0.45)));
+    float lattice = (latBands * 0.32 + merBands * 0.22);
+
+    vec3 col = mix(uColor, vec3(1.0, 0.92, 0.68), fresnel * 0.42 + lattice * 0.35);
+    float alpha = (0.06 + fresnel * 0.34 + lattice * 0.16) * uActive;
+    if (alpha < 0.008) discard;
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+const AETHER_VERTEX = `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const AETHER_FRAGMENT = `
+  uniform float uTime;
+  uniform vec3 uColor;
+  uniform float uLength;
+  varying vec2 vUv;
+
+  void main() {
+    float flowY = vUv.y * max(1.0, uLength * 0.45) - uTime * 2.4;
+    float chevron = abs(fract(vUv.x * 4.0) - 0.5) * 2.0;
+    float wave = sin((flowY - chevron * 0.45) * 6.28318);
+    float streak = smoothstep(0.15, 0.92, wave);
+
+    float spiral = smoothstep(0.45, 0.95, sin((vUv.y * max(1.0, uLength * 0.35) + vUv.x * 2.0 - uTime * 1.7) * 6.28318));
+    float endFade = smoothstep(0.0, 0.06, vUv.y) * smoothstep(1.0, 0.94, vUv.y);
+
+    vec3 col = mix(uColor, vec3(0.96, 1.0, 0.86), streak * 0.48 + spiral * 0.25);
+    float alpha = (0.14 + streak * 0.28 + spiral * 0.14) * endFade;
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+/**
+ * Verdant Rift v6.2.3 — IP-Clean Arcane & Sanctuary Puzzle Mechanics.
+ */
+
+// -----------------------------------------------------------------------------
+// 1. STALKER BLOOM — Solid-Collision Botanical Sentinel + Multi-Stage Kill Animation
+// -----------------------------------------------------------------------------
+export class StalkerBloom extends Entity {
+  static _sharedGeos = null;
+
+  static _getSharedGeos() {
+    if (!StalkerBloom._sharedGeos) {
+      const base = new THREE.CylinderGeometry(0.44, 0.54, 0.22, 8);
+      const stem = new THREE.CylinderGeometry(0.12, 0.2, 0.78, 8);
+      const calyx = new THREE.CylinderGeometry(0.38, 0.16, 0.3, 6);
+      const petal = new THREE.ConeGeometry(0.2, 0.62, 5);
+      petal.scale(1.0, 1.0, 0.38);
+      const loosePetal = new THREE.ConeGeometry(0.15, 0.44, 4);
+      loosePetal.scale(1.0, 1.0, 0.26);
+      const eye = new THREE.SphereGeometry(0.19, 12, 10);
+      const beam = new THREE.CylinderGeometry(0.022, 0.022, 1.0, 6);
+      const ring = new THREE.RingGeometry(0.22, 0.36, 28);
+      StalkerBloom._sharedGeos = { base, stem, calyx, petal, loosePetal, eye, beam, ring };
+    }
+    return StalkerBloom._sharedGeos;
+  }
+
+  constructor(position, facingDir = new THREE.Vector3(0, 0, 1)) {
+    super(position);
+    this.facingDir = facingDir.clone();
+    this.facingDir.y = 0;
+    if (this.facingDir.lengthSq() < 1e-4) this.facingDir.set(0, 0, 1);
+    this.facingDir.normalize();
+
+    this.baseYaw = Math.atan2(this.facingDir.x, this.facingDir.z);
+    this.currentYaw = this.baseYaw;
+    this.zoneId = null;
+
+    // Physics body contract
+    this.velocity = new THREE.Vector3();
+    this.halfW = 0.42;
+    this.height = 0.72;
+    this.useGravity = true;
+    this.grounded = true;
+    this.aetherCooldown = 0;
+    this.inAether = false;
+    this.actualSpeed = 0;
+    this.motionSpeed = 0;
+
+    // Solid dynamic AABB collider active while the plant is alive (mesh: null keeps laser/rift rays clean)
+    this._colliderHalfW = 0.42;
+    this._colliderHeight = 1.28;
+    this._colliderRegistered = false;
+    this._colliderEntry = {
+      box: new THREE.Box3(),
+      mesh: null,
+      zoneId: null,
+      solid: true,
+      riftable: false,
+      portalable: false,
+      isGlass: false,
+      isHazard: false,
+      isBridge: false,
+      delta: null,
+    };
+
+    this.state = 'idle';
+    this.tipped = false;
+    this.disabled = false;
+    this.scorchTimer = 0;
+    this._scorchHitThisFrame = false;
+    this._lockTimer = 0;
+    this._fireCooldown = 0;
+    this._stillHintTimer = 0;
+
+    // Multi-Stage Kill, Fluttering 3D Petals & Spore Dissolve State
+    this._tipAnim = 0;
+    this._deathElapsed = 0;
+    this._knockbackYaw = this.baseYaw;
+    this._bounces = 0;
+    this._physicsSettled = false;
+    this._dissolved = false;
+    this._sporeAccum = 0;
+    this._petalFloorY = position.y + 0.03;
+    this._shotRecoil = 0;
+    this._impactFlash = 0;
+    this._defeatCause = 'strike';
+    this._lastPalette = null;
+    this._glbAttached = false;
+
+    this._raycaster = new THREE.Raycaster();
+    this._ray = new THREE.Ray();
+    this._eyePos = new THREE.Vector3();
+    this._targetPos = new THREE.Vector3();
+    this._toPlayer = new THREE.Vector3();
+    this._toPlayerFlat = new THREE.Vector3();
+    this._tmpDir = new THREE.Vector3();
+    this._hitPt = new THREE.Vector3();
+    this._burstPos = new THREE.Vector3();
+    this._upAxis = new THREE.Vector3(0, 1, 0);
+    this._downAxis = new THREE.Vector3(0, -1, 0);
+
+    this._petalAliveCol = new THREE.Color(0x6b243b);
+    this._innerAliveCol = new THREE.Color(0xa13652);
+    this._stemAliveCol = new THREE.Color(0x2f5a30);
+    this._wiltPetalCol = new THREE.Color(0x2b2520);
+    this._wiltStemCol = new THREE.Color(0x24281e);
+    this._scorchEmissiveCol = new THREE.Color(0xff5a1f);
+    this._deadEyeCol = new THREE.Color(0x1f2622);
+
+    this.flyingPetals = [];
+    this._buildMesh();
+    this._syncLiveCollider();
+  }
+
+  _buildMesh() {
+    this.mesh = new THREE.Group();
+    this.mesh.position.copy(this.position);
+
+    const geos = StalkerBloom._getSharedGeos();
+
+    const rootMat = new THREE.MeshStandardMaterial({
+      color: 0x263827,
+      roughness: 0.76,
+      metalness: 0.14,
+    });
+    this.stemMat = new THREE.MeshStandardMaterial({
+      color: 0x2f5a30,
+      roughness: 0.68,
+      metalness: 0.08,
+    });
+    this.petalMat = new THREE.MeshStandardMaterial({
+      color: 0x6b243b,
+      emissive: 0x1a060e,
+      emissiveIntensity: 0.35,
+      roughness: 0.5,
+      metalness: 0.1,
+    });
+    this.innerPetalMat = new THREE.MeshStandardMaterial({
+      color: 0xa13652,
+      emissive: 0x2c0a14,
+      emissiveIntensity: 0.45,
+      roughness: 0.44,
+      metalness: 0.12,
+    });
+    this.eyeMat = new THREE.MeshStandardMaterial({
+      color: COLORS.YELLOW,
+      emissive: COLORS.YELLOW,
+      emissiveIntensity: 1.5,
+      roughness: 0.14,
+      metalness: 0.2,
+    });
+
+    this.knockbackPivot = new THREE.Group();
+    this.mesh.add(this.knockbackPivot);
+
+    this.tiltGroup = new THREE.Group();
+    this.knockbackPivot.add(this.tiltGroup);
+
+    this.proceduralPivot = new THREE.Group();
+    this.tiltGroup.add(this.proceduralPivot);
+
+    const base = new THREE.Mesh(geos.base, rootMat);
+    base.position.y = 0.11;
+    base.castShadow = true;
+    base.receiveShadow = true;
+    this.proceduralPivot.add(base);
+
+    this.stemMesh = new THREE.Mesh(geos.stem, this.stemMat);
+    this.stemMesh.position.y = 0.52;
+    this.stemMesh.castShadow = true;
+    this.proceduralPivot.add(this.stemMesh);
+
+    this.headPivot = new THREE.Group();
+    this.headPivot.position.y = 0.98;
+    this.headPivot.rotation.y = this.baseYaw;
+    this.proceduralPivot.add(this.headPivot);
+
+    const calyx = new THREE.Mesh(geos.calyx, this.stemMat);
+    calyx.rotation.x = Math.PI * 0.5;
+    calyx.position.z = -0.05;
+    this.headPivot.add(calyx);
+
+    this.petals = [];
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2;
+      const pHolder = new THREE.Group();
+      pHolder.rotation.z = ang;
+
+      const outer = new THREE.Mesh(geos.petal, this.petalMat);
+      outer.position.set(0, 0.34, 0.1);
+      outer.rotation.x = 0.58;
+      outer.castShadow = true;
+      pHolder.add(outer);
+
+      const inner = new THREE.Mesh(geos.petal, this.innerPetalMat);
+      inner.scale.set(0.76, 0.8, 0.35);
+      inner.position.set(0, 0.28, 0.16);
+      inner.rotation.z = Math.PI / 6;
+      inner.rotation.x = 0.38;
+      pHolder.add(inner);
+
+      this.headPivot.add(pHolder);
+      this.petals.push({ outer, inner, phase: i * 1.05 });
+    }
+
+    this.eyeMesh = new THREE.Mesh(geos.eye, this.eyeMat);
+    this.eyeMesh.position.z = 0.12;
+    this.headPivot.add(this.eyeMesh);
+
+    // Pre-pooled 12 detached 3D crimson petals that fly, flutter & land when the plant is killed
+    this.loosePetalMat = new THREE.MeshStandardMaterial({
+      color: 0xb83858,
+      emissive: 0x3b0c18,
+      emissiveIntensity: 0.45,
+      roughness: 0.46,
+      metalness: 0.08,
+      side: THREE.DoubleSide,
+    });
+    for (let i = 0; i < FLYING_PETAL_COUNT; i++) {
+      const pm = new THREE.Mesh(geos.loosePetal, this.loosePetalMat);
+      pm.visible = false;
+      this.mesh.add(pm);
+      this.flyingPetals.push({
+        mesh: pm,
+        wx: 0,
+        wy: 0,
+        wz: 0,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        rx: 0,
+        ry: 0,
+        rz: 0,
+        phase: i * 0.85,
+        landed: false,
+      });
+    }
+
+    // Dual expanding kill shockwave rings (ground ring + mid-air impact flash ring)
+    this.impactRingMat = new THREE.MeshBasicMaterial({
+      color: 0xffc864,
+      transparent: true,
+      opacity: 0.0,
+      blending: THREE.AdditiveBlending,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.impactRing = new THREE.Mesh(geos.ring, this.impactRingMat);
+    this.impactRing.position.y = 0.95;
+    this.impactRing.rotation.x = -Math.PI * 0.5;
+    this.impactRing.visible = false;
+    this.mesh.add(this.impactRing);
+
+    this.impactRingTilt = new THREE.Mesh(geos.ring, this.impactRingMat);
+    this.impactRingTilt.position.y = 0.95;
+    this.impactRingTilt.rotation.set(0.55, 0.4, 0);
+    this.impactRingTilt.visible = false;
+    this.mesh.add(this.impactRingTilt);
+
+    this.beamMat = new THREE.MeshBasicMaterial({
+      color: COLORS.YELLOW,
+      transparent: true,
+      opacity: 0.42,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.beamMesh = new THREE.Mesh(geos.beam, this.beamMat);
+    this.beamMesh.visible = false;
+    this.mesh.add(this.beamMesh);
+  }
+
+  _syncLiveCollider() {
+    const hw = this._colliderHalfW;
+    this._colliderEntry.zoneId = this.zoneId;
+    this._colliderEntry.box.min.set(this.position.x - hw, this.position.y, this.position.z - hw);
+    this._colliderEntry.box.max.set(
+      this.position.x + hw,
+      this.position.y + this._colliderHeight,
+      this.position.z + hw
+    );
+  }
+
+  _clearLiveCollider(world) {
+    if (this._colliderRegistered && world?.physics) {
+      world.physics.setDynamicColliders(this, [], this.zoneId);
+      this._colliderRegistered = false;
+    }
+  }
+
+  _tryAttachGlb(assets) {
+    if (this._glbAttached || !assets?.cloneModel) return;
+    const glb = assets.cloneModel('stalker_bloom');
+    if (glb) {
+      this._glbAttached = true;
+      glb.rotation.y = this.baseYaw;
+      this.proceduralPivot.visible = false;
+      this.tiltGroup.add(glb);
+    }
+  }
+
+  setPalette(palette) {
+    if (!palette) return;
+    this._lastPalette = palette;
+  }
+
+  canUprootFrom(playerPos) {
+    if (this.tipped || this.disabled) return false;
+    const dx = playerPos.x - this.position.x;
+    const dz = playerPos.z - this.position.z;
+    const distSq = dx * dx + dz * dz;
+    if (distSq > 2.95 * 2.95 || distSq < 0.04) return false;
+    const dy = Math.abs(playerPos.y - this.position.y);
+    if (dy > 1.8) return false;
+
+    const invDist = 1 / Math.sqrt(distSq);
+    const curFwdX = Math.sin(this.currentYaw);
+    const curFwdZ = Math.cos(this.currentYaw);
+    const dot = dx * invDist * curFwdX + dz * invDist * curFwdZ;
+    return dot < -0.25;
+  }
+
+  onHazard(world) {
+    if (this._dissolved) return;
+    this._clearLiveCollider(world);
+    this._dissolved = true;
+    this._physicsSettled = true;
+    this.velocity.set(0, 0, 0);
+    if (this.mesh) this.mesh.visible = false;
+    world.spawnBurst(this.position, 0x52f09c, 18);
+    world.audio.play('veil_fizzle');
+  }
+
+  onLand(impact, world) {
+    if (this._dissolved) return;
+    world.audio.play('land');
+    this._burstPos.set(this.position.x, this.position.y + 0.25, this.position.z);
+    world.spawnBurst(this._burstPos, 0xc43d5e, Math.min(12, Math.max(4, Math.round(impact))));
+    if (impact > 3.0 && this._bounces < 2) {
+      this._bounces += 1;
+      this.velocity.y = Math.min(4.4, impact * 0.32);
+      this.velocity.x *= 0.55;
+      this.velocity.z *= 0.55;
+      this.grounded = false;
+    }
+  }
+
+  _launchDetachedPetals(world, hitDir, cause) {
+    // Single downward raycast to find true floor height under the Bloom (zero per-frame cost)
+    this._burstPos.set(this.position.x, this.position.y + 0.6, this.position.z);
+    this._raycaster.set(this._burstPos, this._downAxis);
+    this._raycaster.far = 16.0;
+    const floorHits = this._raycaster.intersectObjects(world.physics.getAllRaycastMeshes(), false);
+    this._petalFloorY = floorHits.length > 0 ? floorHits[0].point.y + 0.03 : this.position.y + 0.03;
+
+    const dirX = hitDir ? hitDir.x : 0;
+    const dirZ = hitDir ? hitDir.z : 0;
+    const isSolar = cause === 'solar';
+
+    this.loosePetalMat.color.setHex(isSolar ? 0x6b2814 : 0xc93b5e);
+    this.loosePetalMat.emissive.setHex(isSolar ? 0xff6a1a : 0x450d1c);
+    this.loosePetalMat.emissiveIntensity = isSolar ? 1.4 : 0.5;
+
+    for (let i = 0; i < this.flyingPetals.length; i++) {
+      const pt = this.flyingPetals[i];
+      const ang = (i / this.flyingPetals.length) * Math.PI * 2 + (Math.random() - 0.5) * 0.35;
+      const radialSpeed = 2.0 + Math.random() * 2.8;
+      const pushBoost = cause === 'rift' ? 4.2 : cause === 'strike' ? 2.6 : 0.8;
+
+      pt.wx = this.position.x + Math.cos(ang) * 0.24;
+      pt.wy = this.position.y + 0.92 + (Math.random() - 0.5) * 0.16;
+      pt.wz = this.position.z + Math.sin(ang) * 0.24;
+
+      pt.vx = Math.cos(ang) * radialSpeed + dirX * pushBoost;
+      pt.vy = 2.6 + Math.random() * 3.4;
+      pt.vz = Math.sin(ang) * radialSpeed + dirZ * pushBoost;
+
+      pt.rx = (Math.random() - 0.5) * 11.0;
+      pt.ry = (Math.random() - 0.5) * 11.0;
+      pt.rz = (Math.random() - 0.5) * 11.0;
+      pt.landed = false;
+
+      pt.mesh.rotation.set(Math.random() * Math.PI, Math.random() * Math.PI, Math.random() * Math.PI);
+      pt.mesh.scale.setScalar(0.85 + Math.random() * 0.4);
+      pt.mesh.position.set(pt.wx - this.position.x, pt.wy - this.position.y, pt.wz - this.position.z);
+      pt.mesh.visible = true;
+    }
+  }
+
+  /**
+   * Kills & launches the Stalker Bloom along `hitDir` with solid-collider release,
+   * 3D petal detachment burst, real gravity + bounce, wilting death throes, and spore dissolve.
+   */
+  tipOver(world, hitDir = null, cause = 'strike') {
+    if (this.tipped || this.disabled) return;
+    this._clearLiveCollider(world);
+
+    this.tipped = true;
+    this.disabled = true;
+    this.state = 'disabled';
+    this._defeatCause = cause;
+    this._tipAnim = 0;
+    this._deathElapsed = 0;
+    this._bounces = 0;
+    this._physicsSettled = false;
+    this.grounded = false;
+    this._impactFlash = 1.0;
+    this.beamMesh.visible = false;
+
+    if (hitDir && (Math.abs(hitDir.x) > 0.01 || Math.abs(hitDir.z) > 0.01)) {
+      this._knockbackYaw = Math.atan2(hitDir.x, hitDir.z);
+    } else {
+      this._knockbackYaw = this.currentYaw;
+    }
+
+    this.knockbackPivot.rotation.y = this._knockbackYaw;
+    this.headPivot.rotation.y = this.currentYaw - this._knockbackYaw;
+
+    // Physical knockback/fling velocity by kill method
+    if (cause === 'rift') {
+      if (hitDir) {
+        if (Math.abs(hitDir.y) < 0.5) {
+          this.velocity.set(hitDir.x * 7.2, 2.4, hitDir.z * 7.2);
+        } else if (hitDir.y > 0.5) {
+          this.velocity.set((Math.random() - 0.5) * 2.4, 8.2, (Math.random() - 0.5) * 2.4);
+        } else {
+          this.velocity.set((Math.random() - 0.5) * 1.4, -4.5, (Math.random() - 0.5) * 1.4);
+        }
+      } else {
+        this.velocity.set(0, 2.0, 0);
+      }
+    } else if (cause === 'strike' && hitDir) {
+      this.velocity.set(hitDir.x * 3.4, 2.8, hitDir.z * 3.4);
+    } else if (cause === 'crush' && hitDir) {
+      this.velocity.set(hitDir.x * 2.2, 1.8, hitDir.z * 2.2);
+    } else {
+      this.velocity.set(0, 1.2, 0);
+    }
+
+    // Detach & launch 12 physical 3D petals from the flower crown!
+    this._launchDetachedPetals(world, hitDir, cause);
+
+    const pal = this._lastPalette || getActivePalette('default');
+    const ringHex = cause === 'solar' ? pal.solarBeam : pal.riftA;
+    this.impactRingMat.color.setHex(ringHex);
+    this.impactRing.visible = true;
+    this.impactRingTilt.visible = true;
+
+    world.audio.play('bloom_down');
+
+    this._burstPos.set(this.position.x, this.position.y + 0.96, this.position.z);
+    world.spawnBurst(this._burstPos, 0xc43d5e, 18);
+    world.spawnBurst(this._burstPos, cause === 'solar' ? pal.solarBeam : pal.bloomScan, 14);
+  }
+
+  hitBySolarBeam(dt, world) {
+    if (this.tipped || this.disabled) return;
+    this._scorchHitThisFrame = true;
+    this.scorchTimer += dt;
+    this.eyeMat.emissiveIntensity = 3.2 + Math.sin(this.scorchTimer * 55) * 0.8;
+
+    if (Math.random() < 0.55) {
+      this._burstPos.set(
+        this.position.x + (Math.random() - 0.5) * 0.32,
+        this.position.y + 0.94 + (Math.random() - 0.5) * 0.2,
+        this.position.z + (Math.random() - 0.5) * 0.32
+      );
+      world.spawnBurst(this._burstPos, (this._lastPalette || getActivePalette('default')).solarBeam, 3);
+    }
+
+    if (this.scorchTimer >= 0.38) {
+      this.tipOver(world, null, 'solar');
+    }
+  }
+
+  /** Kills the plant with a squash-burst if a heavy falling/thrown Relic or Prism slams into it */
+  _checkObjectCrush(world) {
+    const checkList = (list) => {
+      if (!list) return false;
+      for (let i = 0; i < list.length; i++) {
+        const obj = list[i];
+        if (obj.held) continue;
+        const dx = this.position.x - obj.position.x;
+        const dz = this.position.z - obj.position.z;
+        const hDistSq = dx * dx + dz * dz;
+        if (hDistSq > 1.05 * 1.05) continue;
+
+        const dy = obj.position.y - this.position.y;
+        if (dy < -0.2 || dy > 1.55) continue;
+
+        const fallingOntoTop = dy > 0.65 && obj.velocity.y < -1.8;
+        const fastSideHit = obj.velocity.lengthSq() > 3.2 * 3.2;
+        if (fallingOntoTop || fastSideHit) {
+          this._tmpDir.set(dx, 0, dz);
+          if (this._tmpDir.lengthSq() > 1e-4) this._tmpDir.normalize();
+          else this._tmpDir.copy(this.facingDir);
+          this.tipOver(world, this._tmpDir, 'crush');
+          return true;
+        }
+      }
+      return false;
+    };
+
+    return checkList(world.cubes) || checkList(world.prisms);
+  }
+
+  _checkFloorRiftDrop(world) {
+    const rifts = [world.primaryRift, world.secondaryRift];
+    for (let i = 0; i < 2; i++) {
+      const r = rifts[i];
+      if (!r || r.normal.y < 0.8) continue;
+      const dest = i === 0 ? world.secondaryRift : world.primaryRift;
+      if (!dest) continue;
+
+      const dx = this.position.x - r.position.x;
+      const dz = this.position.z - r.position.z;
+      const dy = Math.abs(this.position.y - r.position.y);
+      if (dy < 0.55 && dx * dx + dz * dz < (PHYSICS.RIFT_HALF_W * 0.98) ** 2) {
+        this._clearLiveCollider(world);
+        this.position.copy(dest.position).addScaledVector(dest.normal, 0.92);
+        if (Math.abs(dest.normal.y) < 0.5) {
+          this.position.y -= 0.32;
+        }
+        world.physics.resolveStaticOverlaps(this);
+        this.mesh.position.copy(this.position);
+
+        world.spawnBurst(r.position, r.hexColor, 14);
+        world.spawnBurst(dest.position, dest.hexColor, 18);
+        world.audio.play('teleport');
+
+        this.tipOver(world, dest.normal, 'rift');
+        return true;
+      }
+    }
+    return false;
+  }
+
+  _isBlockedByRelicOrPrism(origin, dir, maxDist, world) {
+    this._ray.set(origin, dir);
+    for (let i = 0; i < world.cubes.length; i++) {
+      const pt = this._ray.intersectBox(world.cubes[i].getBoundingBox(), this._hitPt);
+      if (pt && origin.distanceTo(pt) < maxDist - 0.15) return true;
+    }
+    if (world.prisms) {
+      for (let i = 0; i < world.prisms.length; i++) {
+        const pt = this._ray.intersectBox(world.prisms[i].getBoundingBox(), this._hitPt);
+        if (pt && origin.distanceTo(pt) < maxDist - 0.15) return true;
+      }
+    }
+    return false;
+  }
+
+  _updateFlyingPetals(dt, effDt, time, dissolveScale) {
+    const floorY = this.grounded ? Math.min(this._petalFloorY, this.position.y + 0.03) : this._petalFloorY;
+
+    for (let i = 0; i < this.flyingPetals.length; i++) {
+      const pt = this.flyingPetals[i];
+      if (!pt.mesh.visible) continue;
+
+      if (!pt.landed) {
+        // Gentle leaf-like air drag + fluttering sway under gravity
+        pt.vy -= 10.5 * effDt;
+        const airDrag = Math.exp(-1.8 * effDt);
+        pt.vx *= airDrag;
+        pt.vz *= airDrag;
+
+        const flutter = Math.sin(time * 9.5 + pt.phase) * 0.55;
+        pt.wx += (pt.vx + flutter) * effDt;
+        pt.wy += pt.vy * effDt;
+        pt.wz += (pt.vz + Math.cos(time * 8.2 + pt.phase) * 0.45) * effDt;
+
+        pt.mesh.rotation.x += pt.rx * effDt;
+        pt.mesh.rotation.y += pt.ry * effDt;
+        pt.mesh.rotation.z += pt.rz * effDt;
+
+        if (pt.wy <= floorY) {
+          pt.wy = floorY;
+          pt.landed = true;
+          pt.mesh.rotation.x = Math.PI * 0.5;
+        }
+      }
+
+      // Sync world-space petal coordinates relative to moving Bloom root (zero scene leaks!)
+      pt.mesh.position.set(
+        pt.wx - this.position.x,
+        pt.wy - this.position.y,
+        pt.wz - this.position.z
+      );
+
+      if (dissolveScale < 1.0) {
+        pt.mesh.scale.setScalar(Math.max(0.01, dissolveScale));
+        if (dissolveScale <= 0.02) pt.mesh.visible = false;
+      }
+    }
+  }
+
+  _updateDefeatedAnimation(dt, world, time) {
+    if (this._dissolved) return;
+    this.beamMesh.visible = false;
+
+    const timeScale = typeof world.getTimeScaleAt === 'function'
+      ? world.getTimeScaleAt(this.position)
+      : 1.0;
+    const effDt = dt * timeScale;
+
+    // 1. Real gravity & collision stepping until settled on floor
+    if (!this._physicsSettled) {
+      world.physics.stepBody(this, dt, world, false, timeScale);
+      if (this._dissolved) return;
+
+      if (this.grounded) {
+        const damp = Math.exp(-8.5 * effDt);
+        this.velocity.x *= damp;
+        this.velocity.z *= damp;
+        if (
+          this._tipAnim >= 1.0 &&
+          Math.abs(this.velocity.x) < 0.04 &&
+          Math.abs(this.velocity.z) < 0.04 &&
+          Math.abs(this.velocity.y) < 0.04
+        ) {
+          this.velocity.set(0, 0, 0);
+          this._physicsSettled = true;
+        }
+      }
+      this.mesh.position.copy(this.position);
+    }
+
+    this._tipAnim = Math.min(1.0, this._tipAnim + effDt * 2.8);
+    this._deathElapsed += effDt;
+    this._impactFlash = Math.max(0, this._impactFlash - dt * 3.0);
+
+    // 2. Stage 1 Impact Hit-Crunch Squash/Stretch + Stage 2 Collapse & Death Throes
+    const t = this._tipAnim;
+    let fallCurve;
+    if (t < 0.62) {
+      const u = t / 0.62;
+      fallCurve = u * u * 1.04;
+    } else {
+      const u = (t - 0.62) / 0.38;
+      fallCurve = 1.0 + Math.sin(u * Math.PI * 1.5) * Math.exp(-u * 3.4) * 0.14;
+    }
+
+    const crunch = this._deathElapsed < 0.12
+      ? Math.sin((this._deathElapsed / 0.12) * Math.PI)
+      : 0;
+    const isCrush = this._defeatCause === 'crush';
+    const squashY = isCrush ? (1.0 - crunch * 0.42) : (1.0 + crunch * 0.20);
+    const squashXZ = isCrush ? (1.0 + crunch * 0.35) : (1.0 - crunch * 0.10);
+
+    // Subtle dying calyx twitch at ~0.55s–0.95s before full stillness
+    const spasm = this._deathElapsed > 0.45 && this._deathElapsed < 0.95
+      ? Math.sin(this._deathElapsed * 36.0) * 0.09 * (1.0 - (this._deathElapsed - 0.45) / 0.5)
+      : 0;
+
+    // 3. Stage 3 Graceful Botanical Spore Dissolve (1.5s -> 2.6s after kill)
+    let dissolveScale = 1.0;
+    if (this._deathElapsed > 1.5) {
+      const dT = Math.min(1.0, (this._deathElapsed - 1.5) / 1.1);
+      dissolveScale = 1.0 - dT * dT;
+
+      this._sporeAccum += dt * 16.0;
+      if (this._sporeAccum >= 1.0 && dissolveScale > 0.12) {
+        this._sporeAccum = 0;
+        this._burstPos.set(
+          this.position.x + (Math.random() - 0.5) * 0.7,
+          this.position.y + 0.18 + Math.random() * 0.35,
+          this.position.z + (Math.random() - 0.5) * 0.7
+        );
+        const pal = this._lastPalette || getActivePalette('default');
+        world.spawnBurst(
+          this._burstPos,
+          this._defeatCause === 'solar' ? pal.solarBeam : pal.riftA,
+          1
+        );
+      }
+
+      if (dT >= 1.0) {
+        this._dissolved = true;
+        this._physicsSettled = true;
+        this.mesh.visible = false;
+        return;
+      }
+    }
+
+    const airTumble = this.grounded ? 0 : Math.sin(this._deathElapsed * 6.8) * 0.24;
+    this.tiltGroup.rotation.x = fallCurve * 1.44 + spasm;
+    this.tiltGroup.rotation.z = Math.sin(t * Math.PI) * 0.20 + airTumble;
+    this.tiltGroup.position.set(0, Math.min(1, fallCurve) * 0.24 * dissolveScale, 0);
+    this.tiltGroup.scale.set(
+      Math.max(0.01, squashXZ * dissolveScale),
+      Math.max(0.01, squashY * dissolveScale),
+      Math.max(0.01, squashXZ * dissolveScale)
+    );
+
+    // Outer petals tear off on impact (shrink swiftly as the 12 loose 3D petals fly outward!)
+    const wiltProgress = Math.min(1.0, this._deathElapsed * 1.55);
+    const outerTear = Math.max(0.01, 1.0 - Math.min(1.0, this._deathElapsed * 4.5));
+    const curlInner = THREE.MathUtils.lerp(0.45, -0.52, wiltProgress);
+
+    for (let i = 0; i < this.petals.length; i++) {
+      const p = this.petals[i];
+      p.outer.scale.set(outerTear, outerTear, outerTear * 0.38);
+      p.outer.visible = outerTear > 0.04;
+      p.inner.rotation.x = curlInner + spasm * 2.0;
+    }
+
+    this.petalMat.color.lerpColors(this._petalAliveCol, this._wiltPetalCol, wiltProgress);
+    this.innerPetalMat.color.lerpColors(this._innerAliveCol, this._wiltPetalCol, wiltProgress);
+    this.stemMat.color.lerpColors(this._stemAliveCol, this._wiltStemCol, wiltProgress);
+
+    if (this._defeatCause === 'solar' && wiltProgress < 0.75) {
+      this.innerPetalMat.emissive.copy(this._scorchEmissiveCol);
+      this.innerPetalMat.emissiveIntensity = (1 - wiltProgress / 0.75) * 1.8;
+    } else {
+      this.innerPetalMat.emissiveIntensity = Math.max(0.02, (1 - wiltProgress) * 0.35);
+    }
+
+    const flicker = this._impactFlash > 0.05 ? (Math.sin(time * 60) > 0 ? this._impactFlash * 2.5 : 0.1) : 0.04;
+    this.eyeMat.color.lerp(this._deadEyeCol, Math.min(1, dt * 6));
+    this.eyeMat.emissive.lerp(this._deadEyeCol, Math.min(1, dt * 6));
+    this.eyeMat.emissiveIntensity = flicker;
+
+    // Animate 12 Detached Fluttering 3D Petals
+    this._updateFlyingPetals(dt, effDt, time, dissolveScale);
+
+    // Dual Expanding Kill Shockwave Rings
+    if (this._impactFlash > 0.01) {
+      const p = 1 - this._impactFlash;
+      this.impactRing.visible = true;
+      this.impactRing.position.y = 0.85 - p * 0.45;
+      this.impactRing.scale.setScalar(0.8 + p * 4.2);
+
+      this.impactRingTilt.visible = true;
+      this.impactRingTilt.position.y = 0.92;
+      this.impactRingTilt.scale.setScalar(0.6 + p * 3.4);
+
+      this.impactRingMat.opacity = this._impactFlash * 0.86;
+    } else {
+      this.impactRing.visible = false;
+      this.impactRingTilt.visible = false;
+    }
+  }
+
+  update(dt, world, time = 0) {
+    if (!this._glbAttached && world.assets) this._tryAttachGlb(world.assets);
+    if (world.activePalette && world.activePalette !== this._lastPalette) {
+      this.setPalette(world.activePalette);
+    }
+
+    if (this.tipped || this.disabled) {
+      this._updateDefeatedAnimation(dt, world, time);
+      return;
+    }
+
+    // Keep solid collision box active while the plant is alive
+    this._syncLiveCollider();
+    if (!this._colliderRegistered) {
+      world.physics.setDynamicColliders(this, [this._colliderEntry], this.zoneId);
+      this._colliderRegistered = true;
+    }
+
+    if (this._checkFloorRiftDrop(world)) return;
+    if (this._checkObjectCrush(world)) return;
+
+    this._eyePos.set(this.position.x, this.position.y + 0.98, this.position.z);
+    const timeScale = typeof world.getTimeScaleAt === 'function'
+      ? world.getTimeScaleAt(this._eyePos)
+      : 1.0;
+    const effDt = dt * timeScale;
+    const pal = this._lastPalette || getActivePalette('default');
+
+    const isScorching = this._scorchHitThisFrame;
+    this._scorchHitThisFrame = false;
+    if (!isScorching && this.scorchTimer > 0) {
+      this.scorchTimer = Math.max(0, this.scorchTimer - dt * 1.4);
+    }
+
+    this._shotRecoil = Math.max(0, this._shotRecoil - dt * 5.8);
+
+    const scorchRatio = Math.min(1, this.scorchTimer / 0.38);
+    if (isScorching) {
+      this.tiltGroup.rotation.z = Math.sin(time * 62) * 0.14 * (0.4 + scorchRatio);
+      this.tiltGroup.rotation.x = Math.cos(time * 54) * 0.11 * (0.4 + scorchRatio);
+      this.petalMat.emissive.copy(this._scorchEmissiveCol);
+      this.petalMat.emissiveIntensity = 0.4 + scorchRatio * 1.9;
+    } else {
+      const sway = Math.sin(time * 1.9 * timeScale + this.position.x) * 0.032;
+      this.tiltGroup.rotation.z += (sway - this.tiltGroup.rotation.z) * Math.min(1, dt * 8);
+      this.tiltGroup.rotation.x += (-this._shotRecoil * 0.16 - this.tiltGroup.rotation.x) * Math.min(1, dt * 14);
+      this.petalMat.emissive.setHex(0x1a060e);
+      this.petalMat.emissiveIntensity = 0.35;
+    }
+
+    const p = world.player.position;
+    this._targetPos.set(p.x, p.y + 1.18, p.z);
+    this._toPlayer.subVectors(this._targetPos, this._eyePos);
+    const dist = this._toPlayer.length();
+
+    let canSeePlayer = false;
+    if (dist > 0.35 && dist < BLOOM_SIGHT_RANGE && !isInsideWayshrineSanctuary(p, world)) {
+      this._toPlayerFlat.set(this._toPlayer.x, 0, this._toPlayer.z).normalize();
+      const coneDot = this._toPlayerFlat.dot(this.facingDir);
+      if (coneDot > 0.42) {
+        this._tmpDir.copy(this._toPlayer).multiplyScalar(1 / dist);
+        this._raycaster.set(this._eyePos, this._tmpDir);
+        this._raycaster.far = dist - 0.25;
+        const geoHits = this._raycaster.intersectObjects(world.physics.getAllLaserMeshes(), false);
+        if (geoHits.length === 0 && !this._isBlockedByRelicOrPrism(this._eyePos, this._tmpDir, dist, world)) {
+          canSeePlayer = true;
+        }
+      }
+    }
+
+    if (!canSeePlayer) {
+      this.state = 'idle';
+      this._lockTimer = Math.max(0, this._lockTimer - effDt * 2.2);
+      this._stillHintTimer = 0;
+
+      const sweepYaw = this.baseYaw + Math.sin(time * 0.85 * timeScale) * 0.26;
+      this.currentYaw += (sweepYaw - this.currentYaw) * Math.min(1, effDt * 3.5);
+      this.headPivot.rotation.y = this.currentYaw;
+      this.headPivot.position.set(0, 0.98 + Math.sin(time * 2.4 * timeScale) * 0.014, 0);
+
+      for (let i = 0; i < this.petals.length; i++) {
+        const pt = this.petals[i];
+        const idleBreath = 0.56 + Math.sin(time * 2.2 * timeScale + pt.phase) * 0.06 + (isScorching ? Math.sin(time * 48 + pt.phase) * 0.22 : 0);
+        pt.outer.rotation.x += (idleBreath - pt.outer.rotation.x) * Math.min(1, dt * 8);
+      }
+
+      this.eyeMat.color.setHex(pal.bloomScan);
+      this.eyeMat.emissive.setHex(pal.bloomScan);
+      this.eyeMat.emissiveIntensity = 1.1;
+      this.beamMesh.visible = false;
+      return;
+    }
+
+    const desiredYaw = Math.atan2(this._toPlayer.x, this._toPlayer.z);
+    let yawDiff = desiredYaw - this.currentYaw;
+    while (yawDiff > Math.PI) yawDiff -= Math.PI * 2;
+    while (yawDiff < -Math.PI) yawDiff += Math.PI * 2;
+    this.currentYaw += yawDiff * Math.min(1, effDt * 6.5);
+    this.headPivot.rotation.y = this.currentYaw;
+
+    const playerMoving = (world.player.motionSpeed ?? 0) > PHYSICS.BLOOM_MOTION_THRESHOLD;
+
+    if (playerMoving) {
+      if (this.state === 'idle') {
+        world.audio.play('bloom_alert');
+      }
+      this._lockTimer += effDt;
+      this._stillHintTimer = 0;
+
+      if (this._lockTimer >= 0.28) {
+        this.state = 'firing';
+        this._fireCooldown -= effDt;
+        if (this._fireCooldown <= 0) {
+          this._fireCooldown = 0.24;
+          this._shotRecoil = 1.0;
+          world.audio.play('bloom_shot');
+          if (typeof world.player.takeDamage === 'function') {
+            world.player.takeDamage(16, world, 'bloom');
+          }
+          world.spawnBurst(this._targetPos, pal.bloomFire, 6);
+        }
+      } else {
+        this.state = 'tracking';
+      }
+    } else {
+      this.state = 'tracking';
+      this._lockTimer = Math.max(0, this._lockTimer - effDt * 3.0);
+      this._stillHintTimer += dt;
+      if (this._stillHintTimer > 1.25 && typeof world.triggerReactiveLine === 'function') {
+        world.triggerReactiveLine('react_bloom_freeze');
+      }
+    }
+
+    const isFiring = this.state === 'firing';
+    const activeHex = isFiring ? pal.bloomFire : pal.bloomScan;
+
+    this.eyeMat.color.setHex(activeHex);
+    this.eyeMat.emissive.setHex(activeHex);
+    this.eyeMat.emissiveIntensity = isFiring ? (2.8 + this._shotRecoil * 1.4) : 1.75;
+
+    const kickBack = this._shotRecoil * 0.11;
+    this.headPivot.position.set(
+      -Math.sin(this.currentYaw) * kickBack,
+      0.98 + this._shotRecoil * 0.04,
+      -Math.cos(this.currentYaw) * kickBack
+    );
+
+    const petalFlare = (isFiring ? 0.94 : 0.66) + this._shotRecoil * 0.28;
+    for (let i = 0; i < this.petals.length; i++) {
+      const pt = this.petals[i];
+      const twitch = isScorching ? Math.sin(time * 52 + pt.phase) * 0.24 : 0;
+      pt.outer.rotation.x += (petalFlare + twitch - pt.outer.rotation.x) * Math.min(1, dt * 12);
+    }
+
+    this.beamMat.color.setHex(activeHex);
+    this.beamMat.opacity = isFiring ? 0.85 : 0.36;
+    this._tmpDir.copy(this._toPlayer).multiplyScalar(1 / dist);
+    this.beamMesh.position.set(
+      (this._eyePos.x + this._targetPos.x) * 0.5 - this.position.x,
+      (this._eyePos.y + this._targetPos.y) * 0.5 - this.position.y,
+      (this._eyePos.z + this._targetPos.z) * 0.5 - this.position.z
+    );
+    this.beamMesh.quaternion.setFromUnitVectors(this._upAxis, this._tmpDir);
+    const bThick = isFiring ? (2.0 + this._shotRecoil * 1.2) : 1.0;
+    this.beamMesh.scale.set(bThick, dist, bThick);
+    this.beamMesh.visible = true;
+  }
+}
+
+// -----------------------------------------------------------------------------
+// 2. SUNBEAM BRIDGE — Rift-Routed Solid Light Walkway & Axis-Aware Aegis Shield
+// -----------------------------------------------------------------------------
+export class SunbeamBridge extends Entity {
+  constructor(origin, direction, width = 3.0) {
+    super(origin);
+    this.direction = direction.clone().normalize();
+    this.width = width;
+    this.thickness = 0.2;
+    this.zoneId = null;
+    this._lastPalette = null;
+
+    this._raycaster = new THREE.Raycaster();
+    this._segOrigin = new THREE.Vector3();
+    this._segDir = new THREE.Vector3();
+    this._tmpA = new THREE.Vector3();
+    this._tmpB = new THREE.Vector3();
+
+    this._activeColliders = [];
+    this._buildMesh();
+  }
+
+  _buildMesh() {
+    this.mesh = new THREE.Group();
+
+    const housing = new THREE.Group();
+    housing.position.copy(this.position);
+    housing.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), this.direction);
+
+    const bronzeMat = new THREE.MeshStandardMaterial({
+      color: 0x9b8252,
+      roughness: 0.3,
+      metalness: 0.84,
+    });
+    this.stripMat = new THREE.MeshBasicMaterial({ color: COLORS.BRIDGE });
+
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(this.width + 0.32, 0.34, 0.26), bronzeMat);
+    const slit = new THREE.Mesh(new THREE.BoxGeometry(this.width, 0.14, 0.3), this.stripMat);
+    housing.add(frame, slit);
+    this.mesh.add(housing);
+
+    this.bridgeMat = new THREE.MeshStandardMaterial({
+      color: COLORS.BRIDGE,
+      emissive: COLORS.BRIDGE,
+      emissiveIntensity: 0.9,
+      transparent: true,
+      opacity: 0.64,
+      roughness: 0.14,
+      metalness: 0.12,
+      side: THREE.DoubleSide,
+    });
+
+    const unitGeo = new THREE.BoxGeometry(1, 1, 1);
+    this.segments = [];
+    for (let i = 0; i < MAX_BRIDGE_SEGMENTS; i++) {
+      const segMesh = new THREE.Mesh(unitGeo, this.bridgeMat);
+      segMesh.visible = false;
+      this.mesh.add(segMesh);
+
+      this.segments.push({
+        mesh: segMesh,
+        collider: {
+          box: new THREE.Box3(),
+          mesh: segMesh,
+          zoneId: null,
+          solid: true,
+          riftable: false,
+          portalable: false,
+          isGlass: false,
+          isHazard: false,
+          isBridge: true,
+          delta: null,
+        },
+      });
+    }
+  }
+
+  setPalette(palette) {
+    if (!palette) return;
+    this._lastPalette = palette;
+    this.stripMat.color.setHex(palette.sunbeam);
+    this.bridgeMat.color.setHex(palette.sunbeam);
+    this.bridgeMat.emissive.setHex(palette.sunbeam);
+  }
+
+  _raycastRift(origin, dir, rift, maxDist) {
+    const denom = dir.dot(rift.normal);
+    if (denom >= -0.05) return null;
+    const t = this._tmpA.subVectors(rift.position, origin).dot(rift.normal) / denom;
+    if (t <= 0.05 || t >= maxDist) return null;
+
+    this._tmpB.copy(origin).addScaledVector(dir, t).sub(rift.position);
+    const u = Math.abs(this._tmpB.dot(rift.right));
+    const v = Math.abs(this._tmpB.dot(rift.up));
+    if (u <= PHYSICS.RIFT_HALF_W * 0.96 && v <= PHYSICS.RIFT_HALF_H * 0.96) {
+      return t;
+    }
+    return null;
+  }
+
+  _pickVerticalShieldAxisZ(world, origin, exitRift) {
+    let nearestBloom = null;
+    let nearestDistSq = 22.0 * 22.0;
+
+    if (world.turrets) {
+      for (let i = 0; i < world.turrets.length; i++) {
+        const b = world.turrets[i];
+        if (b.tipped || b.disabled) continue;
+        if (this.zoneId !== null && b.zoneId !== this.zoneId) continue;
+        const dx = b.position.x - origin.x;
+        const dz = b.position.z - origin.z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < nearestDistSq) {
+          nearestDistSq = dSq;
+          nearestBloom = b;
+        }
+      }
+    }
+
+    if (nearestBloom) {
+      return Math.abs(nearestBloom.position.x - origin.x) > Math.abs(nearestBloom.position.z - origin.z);
+    }
+
+    if (exitRift && typeof exitRift.placedYaw === 'number') {
+      return Math.abs(Math.sin(exitRift.placedYaw)) > Math.abs(Math.cos(exitRift.placedYaw));
+    }
+
+    return false;
+  }
+
+  update(dt, world, time = 0) {
+    if (world.activePalette && world.activePalette !== this._lastPalette) {
+      this.setPalette(world.activePalette);
+    }
+
+    this.bridgeMat.emissiveIntensity = 0.85 + Math.sin(time * 4.2) * 0.14;
+
+    world.physics.setDynamicColliders(this, [], this.zoneId);
+    this._activeColliders.length = 0;
+
+    for (let i = 0; i < MAX_BRIDGE_SEGMENTS; i++) {
+      this.segments[i].mesh.visible = false;
+    }
+
+    const rayMeshes = world.physics.getAllRaycastMeshes();
+    const riftA = world.primaryRift;
+    const riftB = world.secondaryRift;
+    const linked = Boolean(riftA && riftB);
+
+    this._segOrigin.copy(this.position).addScaledVector(this.direction, 0.18);
+    this._segDir.copy(this.direction);
+    let activeExitRift = null;
+
+    for (let s = 0; s < MAX_BRIDGE_SEGMENTS; s++) {
+      let bestDist = 48.0;
+      let hitRift = null;
+      let exitRift = null;
+
+      this._raycaster.set(this._segOrigin, this._segDir);
+      this._raycaster.far = bestDist;
+      const hits = this._raycaster.intersectObjects(rayMeshes, false);
+      if (hits.length > 0 && hits[0].distance < bestDist) {
+        bestDist = hits[0].distance;
+      }
+
+      if (linked) {
+        const tA = this._raycastRift(this._segOrigin, this._segDir, riftA, bestDist + 0.18);
+        if (tA !== null && tA < bestDist + 0.18) {
+          bestDist = tA;
+          hitRift = riftA;
+          exitRift = riftB;
+        }
+        const tB = this._raycastRift(this._segOrigin, this._segDir, riftB, bestDist + 0.18);
+        if (tB !== null && tB < bestDist + 0.18) {
+          bestDist = tB;
+          hitRift = riftB;
+          exitRift = riftA;
+        }
+      }
+
+      if (bestDist < 0.25) break;
+
+      const slot = this.segments[s];
+      const segMesh = slot.mesh;
+
+      const isVertical = Math.abs(this._segDir.y) > 0.7;
+      let sx;
+      let sy;
+      let sz;
+
+      if (isVertical) {
+        const alignAlongZ = this._pickVerticalShieldAxisZ(world, this._segOrigin, activeExitRift);
+        sx = alignAlongZ ? this.thickness : this.width;
+        sy = bestDist;
+        sz = alignAlongZ ? this.width : this.thickness;
+        segMesh.quaternion.identity();
+      } else if (Math.abs(this._segDir.x) > Math.abs(this._segDir.z)) {
+        sx = bestDist;
+        sy = this.thickness;
+        sz = this.width;
+        segMesh.quaternion.identity();
+      } else {
+        sx = this.width;
+        sy = this.thickness;
+        sz = bestDist;
+        segMesh.quaternion.identity();
+      }
+
+      const cx = this._segOrigin.x + this._segDir.x * bestDist * 0.5;
+      const cy = this._segOrigin.y + this._segDir.y * bestDist * 0.5;
+      const cz = this._segOrigin.z + this._segDir.z * bestDist * 0.5;
+
+      segMesh.position.set(cx, cy, cz);
+      segMesh.scale.set(sx, sy, sz);
+      segMesh.visible = true;
+
+      const col = slot.collider;
+      col.zoneId = this.zoneId;
+      col.box.min.set(cx - sx * 0.5, cy - sy * 0.5, cz - sz * 0.5);
+      col.box.max.set(cx + sx * 0.5, cy + sy * 0.5, cz + sz * 0.5);
+      this._activeColliders.push(col);
+
+      if (hitRift && exitRift) {
+        activeExitRift = exitRift;
+        this._segOrigin.copy(exitRift.position).addScaledVector(exitRift.normal, 0.12);
+        this._segDir.copy(exitRift.normal).normalize();
+        continue;
+      }
+
+      break;
+    }
+
+    if (this._activeColliders.length > 0) {
+      world.physics.setDynamicColliders(this, this._activeColliders, this.zoneId);
+    }
+  }
+}
+
+// -----------------------------------------------------------------------------
+// 3. STONE SHUTTLE — Chronos-Scaled Moving Sanctuary Lift
+// -----------------------------------------------------------------------------
+export class StoneShuttle extends Entity {
+  constructor(startPos, endPos, sizeVec3, speed, textures, channelId = null, opts = {}) {
+    super(startPos);
+    this.startPos = startPos.clone();
+    this.endPos = endPos.clone();
+    this.size = sizeVec3.clone();
+    this.speed = speed;
+    this.channelId = channelId;
+    this.motionMode = opts.motionMode || 'smooth';
+    this.phase = opts.initialPhase || 0;
+    this.zoneId = null;
+
+    this._prevPos = startPos.clone();
+    this._delta = new THREE.Vector3();
+    this._lastPalette = null;
+    this._colliderEntry = {
+      box: new THREE.Box3(),
+      mesh: null,
+      zoneId: null,
+      solid: true,
+      riftable: false,
+      portalable: false,
+      isGlass: false,
+      isHazard: false,
+      isBridge: false,
+      delta: this._delta,
+    };
+
+    this._buildMesh(textures);
+    this._syncCollider();
+  }
+
+  _buildMesh(textures) {
+    this.mesh = new THREE.Group();
+    this.mesh.position.copy(this.position);
+
+    const deckMat = textures.get('platform');
+    const bronzeMat = textures.get('bronze');
+
+    this.deckMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(this.size.x, this.size.y, this.size.z),
+      deckMat
+    );
+    this.deckMesh.castShadow = true;
+    this.deckMesh.receiveShadow = true;
+    this.mesh.add(this.deckMesh);
+
+    const trim = new THREE.Mesh(
+      new THREE.BoxGeometry(this.size.x * 0.92, 0.14, this.size.z * 0.92),
+      bronzeMat
+    );
+    trim.position.y = -this.size.y * 0.5 - 0.06;
+    this.mesh.add(trim);
+
+    this.statusMat = new THREE.MeshStandardMaterial({
+      color: COLORS.ANTLINE_ON,
+      emissive: COLORS.ANTLINE_ON,
+      emissiveIntensity: 1.2,
+      roughness: 0.2,
+    });
+    const core = new THREE.Mesh(
+      new THREE.BoxGeometry(this.size.x * 0.52, 0.08, this.size.z * 0.52),
+      this.statusMat
+    );
+    core.position.y = -this.size.y * 0.5 - 0.14;
+    this.mesh.add(core);
+
+    this._colliderEntry.mesh = this.deckMesh;
+  }
+
+  setPalette(palette) {
+    if (!palette) return;
+    this._lastPalette = palette;
+  }
+
+  _syncCollider() {
+    const hx = this.size.x * 0.5;
+    const hy = this.size.y * 0.5;
+    const hz = this.size.z * 0.5;
+    this._colliderEntry.box.min.set(this.position.x - hx, this.position.y - hy, this.position.z - hz);
+    this._colliderEntry.box.max.set(this.position.x + hx, this.position.y + hy, this.position.z + hz);
+  }
+
+  _wouldCrush(world) {
+    const hx = this.size.x * 0.5 - 0.02;
+    const hz = this.size.z * 0.5 - 0.02;
+    const newBottom = this.position.y - this.size.y * 0.5;
+    const prevBottom = this._prevPos.y - this.size.y * 0.5;
+    const hits = (minX, maxX, minZ, maxZ, top) =>
+      maxX > this.position.x - hx && minX < this.position.x + hx &&
+      maxZ > this.position.z - hz && minZ < this.position.z + hz &&
+      top > newBottom && top <= prevBottom + 0.05;
+    const p = world.player;
+    if (p && p.position) {
+      const w = p.halfW ?? 0.42;
+      if (hits(p.position.x - w, p.position.x + w, p.position.z - w, p.position.z + w, p.position.y + (p.height || 1.8))) return true;
+    }
+    const cubes = world.cubes || [];
+    for (let i = 0; i < cubes.length; i++) {
+      const c = cubes[i];
+      if (c.held || c.isHeld || typeof c.getBoundingBox !== 'function') continue;
+      const b = c.getBoundingBox();
+      if (hits(b.min.x, b.max.x, b.min.z, b.max.z, b.max.y)) return true;
+    }
+    return false;
+  }
+
+  update(dt, world) {
+    if (world.activePalette && world.activePalette !== this._lastPalette) {
+      this.setPalette(world.activePalette);
+    }
+
+    const pal = this._lastPalette || getActivePalette('default');
+    const powered = !this.channelId || world.isChannelActive(this.channelId, this.zoneId);
+    const timeScale = typeof world.getTimeScaleAt === 'function'
+      ? world.getTimeScaleAt(this.position)
+      : 1.0;
+
+    this._prevPos.copy(this.position);
+
+    if (powered) {
+      const prevPhase = this.phase;
+      this.phase += dt * this.speed * timeScale;
+      let t;
+      if (this.motionMode === 'linear') {
+        const cyc = ((this.phase % 2.0) + 2.0) % 2.0;
+        t = cyc <= 1.0 ? cyc : 2.0 - cyc;
+      } else {
+        t = (1.0 - Math.cos(this.phase * Math.PI)) * 0.5;
+      }
+      this.position.lerpVectors(this.startPos, this.endPos, t);
+      // Crush safety: a descending shuttle holds still while anything stands underneath it.
+      if (this.position.y < this._prevPos.y && this._wouldCrush(world)) {
+        this.phase = prevPhase;
+        this.position.copy(this._prevPos);
+      }
+    }
+
+    this._delta.subVectors(this.position, this._prevPos);
+    this.mesh.position.copy(this.position);
+    this._syncCollider();
+    this._colliderEntry.zoneId = this.zoneId;
+    world.physics.setDynamicColliders(this, [this._colliderEntry], this.zoneId);
+
+    const glowHex = !powered
+      ? pal.conduitOff
+      : timeScale < 0.8
+        ? pal.chronos
+        : pal.conduitOn;
+    this.statusMat.color.setHex(glowHex);
+    this.statusMat.emissive.setHex(glowHex);
+    this.statusMat.emissiveIntensity = powered ? (timeScale < 0.8 ? 2.1 : 1.25) : 0.35;
+  }
+}
+
+// -----------------------------------------------------------------------------
+// 4. RESONANCE PRISM — Leak-Free, Precision-Placeable Refractive Crystal
+// -----------------------------------------------------------------------------
+export class ResonancePrism extends Entity {
+  constructor(spawnPos, textures, initialYaw = 0, assets = null) {
+    super(spawnPos);
+    this.spawnPos = spawnPos.clone();
+    this.initialYaw = initialYaw;
+    this.yaw = initialYaw;
+    this.velocity = new THREE.Vector3();
+
+    this.halfW = 0.42;
+    this.height = 0.84;
+    this.hitRadius = 0.68;
+    this.useGravity = true;
+    this.grounded = false;
+    this.held = false;
+    this.isPrism = true;
+
+    this.portalCooldown = 0;
+    this.riftCooldown = 0;
+    this.aetherCooldown = 0;
+    this.inAether = false;
+    this.actualSpeed = 0;
+    this.motionSpeed = 0;
+    this.zoneId = null;
+
+    this.isLit = false;
+    this.litThisFrame = false;
+    this._wasLockedOn = false;
+    this._lastPalette = null;
+    this._glbAttached = false;
+
+    this._bbox = new THREE.Box3();
+    this._tmpCenter = new THREE.Vector3();
+    this._tmpVecA = new THREE.Vector3();
+    this._tmpVecB = new THREE.Vector3();
+    this._tmpBaseDir = new THREE.Vector3();
+
+    this._buildMesh(textures);
+    if (assets) this._tryAttachGlb(assets);
+  }
+
+  _buildMesh(textures) {
+    this.mesh = new THREE.Group();
+    this.proceduralPivot = new THREE.Group();
+    this.mesh.add(this.proceduralPivot);
+
+    const bronzeMat = textures.get('bronze');
+    const sharedCrystal = textures.get('prismCrystal');
+
+    this.coreMat = sharedCrystal.clone();
+    this.coreMat.userData = { ...sharedCrystal.userData, shared: false };
+
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.44, 0.14, 8), bronzeMat);
+    base.position.y = -0.34;
+    base.castShadow = true;
+    base.receiveShadow = true;
+
+    const ringV = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.036, 8, 20), bronzeMat);
+    const ringH = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.032, 8, 20), bronzeMat);
+    ringH.rotation.x = Math.PI * 0.5;
+
+    this.crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.3, 0), this.coreMat);
+    this.crystal.scale.set(0.92, 1.24, 0.92);
+    this.crystal.castShadow = true;
+
+    this.pointerMat = new THREE.MeshBasicMaterial({ color: COLORS.PRISM });
+    const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.34, 4), this.pointerMat);
+    arrow.rotation.x = -Math.PI * 0.5;
+    arrow.position.set(0, 0.42, -0.18);
+
+    const lensRim = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.025, 8, 16), this.pointerMat);
+    lensRim.position.set(0, 0, -0.37);
+
+    this.proceduralPivot.add(base, ringV, ringH, this.crystal, arrow, lensRim);
+    this.mesh.position.set(this.position.x, this.position.y + 0.42, this.position.z);
+    this.mesh.rotation.y = this.yaw;
+  }
+
+  _tryAttachGlb(assets) {
+    if (this._glbAttached || !assets?.cloneModel) return;
+    const glb = assets.cloneModel('resonance_prism');
+    if (glb) {
+      this._glbAttached = true;
+      this.proceduralPivot.visible = false;
+      this.mesh.add(glb);
+    }
+  }
+
+  setPalette(palette) {
+    if (!palette) return;
+    this._lastPalette = palette;
+    this.coreMat.color.setHex(palette.prism);
+    this.coreMat.emissive.setHex(palette.prism);
+    this.pointerMat.color.setHex(palette.prism);
+  }
+
+  rotateBy(deltaRad, world = null) {
+    this.yaw += deltaRad;
+    this.mesh.rotation.y = this.yaw;
+    if (world?.audio && Math.abs(deltaRad) > 0.08) {
+      world.audio.play('prism_rotate');
+    }
+  }
+
+  placeCleanly(targetPos, yaw, world) {
+    this.held = false;
+    this.position.copy(targetPos);
+    this.velocity.set(0, 0, 0);
+    if (typeof yaw === 'number') this.yaw = yaw;
+    world.physics.resolveStaticOverlaps(this);
+    this.mesh.position.set(this.position.x, this.position.y + 0.42, this.position.z);
+    this.mesh.rotation.y = this.yaw;
+  }
+
+  getCenter(out = this._tmpCenter) {
+    return out.set(this.position.x, this.position.y + 0.42, this.position.z);
+  }
+
+  getBoundingBox() {
+    const p = this.position;
+    return this._bbox.set(
+      new THREE.Vector3(p.x - this.halfW, p.y, p.z - this.halfW),
+      new THREE.Vector3(p.x + this.halfW, p.y + this.height, p.z + this.halfW)
+    );
+  }
+
+  notifyBeamHit(world) {
+    this.litThisFrame = true;
+    if (!this.isLit) {
+      this.isLit = true;
+      if (world?.audio) world.audio.play('prism_align');
+      if (typeof world?.triggerReactiveLine === 'function') {
+        world.triggerReactiveLine('react_prism_first');
+      }
+    }
+  }
+
+  getRefractedDir(world, outDir, visitedSet = null) {
+    const center = this.getCenter(this._tmpCenter);
+    this._tmpBaseDir.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw)).normalize();
+    outDir.copy(this._tmpBaseDir);
+
+    const snapCos = Math.cos(THREE.MathUtils.degToRad(PHYSICS.PRISM_SNAP_DEG));
+    let bestCos = snapCos;
+    let locked = false;
+
+    const consider = (pos) => {
+      this._tmpVecA.subVectors(pos, center);
+      const len = this._tmpVecA.length();
+      if (len < 0.65 || len > 52) return;
+      this._tmpVecA.multiplyScalar(1 / len);
+      const dot = this._tmpBaseDir.dot(this._tmpVecA);
+      if (dot > bestCos) {
+        bestCos = dot;
+        outDir.copy(this._tmpVecA);
+        locked = true;
+      }
+    };
+
+    for (let i = 0; i < world.receivers.length; i++) {
+      consider(world.receivers[i].position);
+    }
+    for (let i = 0; i < world.turrets.length; i++) {
+      const b = world.turrets[i];
+      if (!b.tipped && !b.disabled) {
+        this._tmpVecB.set(b.position.x, b.position.y + 0.96, b.position.z);
+        consider(this._tmpVecB);
+      }
+    }
+    if (world.primaryRift && world.secondaryRift) {
+      consider(world.primaryRift.position);
+      consider(world.secondaryRift.position);
+    }
+    if (world.prisms) {
+      for (let i = 0; i < world.prisms.length; i++) {
+        const other = world.prisms[i];
+        if (other === this || (visitedSet && visitedSet.has(other))) continue;
+        this._tmpVecB.set(other.position.x, other.position.y + 0.42, other.position.z);
+        consider(this._tmpVecB);
+      }
+    }
+
+    if (locked && !this._wasLockedOn && this.litThisFrame && world?.audio) {
+      world.audio.play('prism_align');
+    }
+    this._wasLockedOn = locked;
+    return outDir;
+  }
+
+  respawn(world) {
+    if (world.player && world.player.heldCube === this) {
+      world.player.heldCube = null;
+    }
+    this.held = false;
+    world.spawnBurst(this.getCenter(this._tmpCenter), (this._lastPalette || getActivePalette('default')).prism, 14);
+    this.position.copy(this.spawnPos);
+    this.velocity.set(0, 0, 0);
+    this.yaw = this.initialYaw;
+    this.grounded = false;
+    this.inAether = false;
+    this.portalCooldown = 0.25;
+    this.riftCooldown = 0.25;
+    this.mesh.position.set(this.position.x, this.position.y + 0.42, this.position.z);
+    this.mesh.rotation.y = this.yaw;
+    world.audio.play('veil_fizzle');
+  }
+
+  onHazard(world) {
+    this.respawn(world);
+  }
+
+  onTeleport(dest, world) {
+    world.spawnBurst(this.getCenter(this._tmpCenter), dest.hexColor || COLORS.PRISM, 12);
+  }
+
+  onLand(impact, world) {
+    if (impact > 4.2) world.audio.play('land');
+  }
+
+  update(dt, world, time = 0) {
+    if (!this._glbAttached && world.assets) this._tryAttachGlb(world.assets);
+    if (world.activePalette && world.activePalette !== this._lastPalette) {
+      this.setPalette(world.activePalette);
+    }
+
+    if (this.portalCooldown > 0) this.portalCooldown = Math.max(0, this.portalCooldown - dt);
+    if (this.riftCooldown > 0) this.riftCooldown = Math.max(0, this.riftCooldown - dt);
+
+    if (!this.held) {
+      const timeScale = typeof world.getTimeScaleAt === 'function'
+        ? world.getTimeScaleAt(this.getCenter(this._tmpCenter))
+        : 1.0;
+
+      world.physics.stepBody(this, dt, world, true, timeScale);
+
+      if (this.grounded) {
+        const damp = Math.max(0, 1 - 12.0 * dt * timeScale);
+        this.velocity.x *= damp;
+        this.velocity.z *= damp;
+      }
+    }
+
+    this.isLit = this.litThisFrame;
+    this.litThisFrame = false;
+
+    this.coreMat.emissiveIntensity = this.isLit
+      ? 2.25 + Math.sin(time * 9.0) * 0.3
+      : 0.62 + Math.sin(time * 2.6) * 0.12;
+    this.crystal.rotation.y += dt * (this.isLit ? 3.2 : 0.75);
+
+    this.mesh.position.set(this.position.x, this.position.y + 0.42, this.position.z);
+    this.mesh.rotation.y = this.yaw;
+  }
+}
+
+// -----------------------------------------------------------------------------
+// 5. CHRONOS DOME — Localized 0.25x Time-Dilation Sanctuary Field
+// -----------------------------------------------------------------------------
+export class ChronosDome extends Entity {
+  constructor(centerPos, radius = 5.5, channelId = null) {
+    super(centerPos);
+    this.radius = radius;
+    this.radiusSq = radius * radius;
+    this.channelId = channelId;
+    this.isActive = !channelId;
+    this.timeScale = this.isActive ? PHYSICS.CHRONOS_TIME_SCALE : 1.0;
+    this.zoneId = null;
+
+    this._activeBlend = this.isActive ? 1.0 : 0.0;
+    this._playerInside = false;
+    this._lastPalette = null;
+    this._buildMesh();
+  }
+
+  _buildMesh() {
+    this.mesh = new THREE.Group();
+    this.mesh.position.copy(this.position);
+
+    const pal = getActivePalette('default');
+    this.shellMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uColor: { value: new THREE.Color(pal.chronos) },
+        uActive: { value: this._activeBlend },
+      },
+      vertexShader: CHRONOS_VERTEX,
+      fragmentShader: CHRONOS_FRAGMENT,
+      transparent: true,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    this.shell = new THREE.Mesh(new THREE.SphereGeometry(this.radius, 28, 20), this.shellMat);
+    this.mesh.add(this.shell);
+
+    this.ringMat = new THREE.MeshBasicMaterial({
+      color: pal.chronos,
+      transparent: true,
+      opacity: 0.55,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    this.groundRing = new THREE.Mesh(new THREE.TorusGeometry(this.radius, 0.055, 8, 48), this.ringMat);
+    this.groundRing.rotation.x = Math.PI * 0.5;
+    this.groundRing.position.y = 0.06;
+    this.mesh.add(this.groundRing);
+
+    this.orbitRing = new THREE.Mesh(new THREE.TorusGeometry(this.radius * 0.94, 0.032, 8, 42), this.ringMat);
+    this.orbitRing.rotation.x = 0.72;
+    this.mesh.add(this.orbitRing);
+  }
+
+  setPalette(palette) {
+    if (!palette) return;
+    this._lastPalette = palette;
+    this.shellMat.uniforms.uColor.value.setHex(palette.chronos);
+    this.ringMat.color.setHex(palette.chronos);
+  }
+
+  containsPoint(pos) {
+    if (!this.isActive) return false;
+    const dx = pos.x - this.position.x;
+    const dy = pos.y - this.position.y;
+    const dz = pos.z - this.position.z;
+    return dx * dx + dy * dy + dz * dz <= this.radiusSq;
+  }
+
+  update(dt, world, time = 0) {
+    if (world.activePalette && world.activePalette !== this._lastPalette) {
+      this.setPalette(world.activePalette);
+    }
+
+    const nextActive = !this.channelId || world.isChannelActive(this.channelId, this.zoneId);
+    if (nextActive !== this.isActive) {
+      this.isActive = nextActive;
+      this.timeScale = this.isActive ? PHYSICS.CHRONOS_TIME_SCALE : 1.0;
+      world.audio.play(this.isActive ? 'chronos_enter' : 'chronos_exit');
+    }
+
+    const targetBlend = this.isActive ? 1.0 : 0.0;
+    this._activeBlend += (targetBlend - this._activeBlend) * Math.min(1, dt * 4.5);
+
+    this.shellMat.uniforms.uTime.value = time;
+    this.shellMat.uniforms.uActive.value = this._activeBlend;
+    this.shell.visible = this._activeBlend > 0.02;
+    this.groundRing.visible = this._activeBlend > 0.02;
+    this.orbitRing.visible = this._activeBlend > 0.02;
+    this.ringMat.opacity = 0.52 * this._activeBlend;
+
+    if (this._activeBlend > 0.02) {
+      this.orbitRing.rotation.y += dt * 0.35;
+      this.orbitRing.rotation.z += dt * 0.18;
+    }
+
+    const pInside = this.containsPoint(world.player.position);
+    if (pInside !== this._playerInside) {
+      this._playerInside = pInside;
+      world.audio.play(pInside ? 'chronos_enter' : 'chronos_exit');
+      if (pInside && typeof world.triggerReactiveLine === 'function') {
+        world.triggerReactiveLine('react_chronos_first');
+      }
+    }
+  }
+}
+
+// -----------------------------------------------------------------------------
+// 6. AETHER CURRENT — Solid-Clipped, Rift-Routed Emerald-Gold Wind Stream
+// -----------------------------------------------------------------------------
+export class AetherCurrent extends Entity {
+  constructor(origin, direction, radius = 1.65, opts = {}) {
+    super(origin);
+    this.direction = direction.clone().normalize();
+    this.radius = radius;
+    this.channelId = opts.channelId || null;
+    this.speed = opts.speed || PHYSICS.AETHER_STREAM_SPEED;
+    this.maxLength = opts.maxLength || 44.0;
+    this.routedMaxLength = opts.routedMaxLength || 44.0;
+    this.isActive = !this.channelId;
+    this.zoneId = null;
+    this._lastPalette = null;
+
+    this._raycaster = new THREE.Raycaster();
+    this._segOrigin = new THREE.Vector3();
+    this._segDir = new THREE.Vector3();
+    this._tmpA = new THREE.Vector3();
+    this._tmpB = new THREE.Vector3();
+    this._bodyCenter = new THREE.Vector3();
+    this._upAxis = new THREE.Vector3(0, 1, 0);
+
+    this.activeSegmentCount = 0;
+    this._buildMesh();
+  }
+
+  _buildMesh() {
+    this.mesh = new THREE.Group();
+
+    const emitterGroup = new THREE.Group();
+    emitterGroup.position.copy(this.position);
+    emitterGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), this.direction);
+
+    const bronzeMat = new THREE.MeshStandardMaterial({
+      color: 0x9b8252,
+      roughness: 0.3,
+      metalness: 0.82,
+    });
+    this.emitterRing = new THREE.Mesh(new THREE.TorusGeometry(this.radius * 0.65, 0.08, 8, 24), bronzeMat);
+    emitterGroup.add(this.emitterRing);
+    this.mesh.add(emitterGroup);
+
+    const pal = getActivePalette('default');
+    const tubeGeo = new THREE.CylinderGeometry(this.radius, this.radius, 1.0, 18, 1, true);
+
+    this.segments = [];
+    for (let i = 0; i < MAX_AETHER_SEGMENTS; i++) {
+      const mat = new THREE.ShaderMaterial({
+        uniforms: {
+          uTime: { value: 0 },
+          uColor: { value: new THREE.Color(pal.aether) },
+          uLength: { value: 10.0 },
+        },
+        vertexShader: AETHER_VERTEX,
+        fragmentShader: AETHER_FRAGMENT,
+        transparent: true,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+
+      const tube = new THREE.Mesh(tubeGeo, mat);
+      tube.visible = false;
+      this.mesh.add(tube);
+
+      this.segments.push({
+        mesh: tube,
+        mat,
+        start: new THREE.Vector3(),
+        dir: new THREE.Vector3(),
+        length: 0,
+      });
+    }
+  }
+
+  setPalette(palette) {
+    if (!palette) return;
+    this._lastPalette = palette;
+    for (let i = 0; i < this.segments.length; i++) {
+      this.segments[i].mat.uniforms.uColor.value.setHex(palette.aether);
+    }
+  }
+
+  _raycastRift(origin, dir, rift, maxDist) {
+    const denom = dir.dot(rift.normal);
+    if (denom >= -0.05) return null;
+    const t = this._tmpA.subVectors(rift.position, origin).dot(rift.normal) / denom;
+    if (t <= 0.05 || t >= maxDist) return null;
+
+    this._tmpB.copy(origin).addScaledVector(dir, t).sub(rift.position);
+    const u = Math.abs(this._tmpB.dot(rift.right));
+    const v = Math.abs(this._tmpB.dot(rift.up));
+    if (u <= PHYSICS.RIFT_HALF_W * 1.1 && v <= PHYSICS.RIFT_HALF_H * 1.1) {
+      return t;
+    }
+    return null;
+  }
+
+  sampleBody(body, outSample) {
+    if (!this.isActive || this.activeSegmentCount === 0) return false;
+
+    const p = body.position;
+    this._bodyCenter.set(p.x, p.y + body.height * 0.5, p.z);
+    const hitRad = this.radius + body.halfW * 0.45;
+    const hitRadSq = hitRad * hitRad;
+
+    for (let i = 0; i < this.activeSegmentCount; i++) {
+      const seg = this.segments[i];
+      this._tmpA.subVectors(this._bodyCenter, seg.start);
+      const along = this._tmpA.dot(seg.dir);
+      if (along < -0.35 || along > seg.length + 0.25) continue;
+
+      this._tmpB.copy(seg.start).addScaledVector(seg.dir, along);
+      const radialDx = this._tmpB.x - this._bodyCenter.x;
+      const radialDy = this._tmpB.y - this._bodyCenter.y;
+      const radialDz = this._tmpB.z - this._bodyCenter.z;
+      const radialSq = radialDx * radialDx + radialDy * radialDy + radialDz * radialDz;
+
+      if (radialSq <= hitRadSq) {
+        outSample.active = true;
+        outSample.dir.copy(seg.dir);
+        outSample.centerOffset.set(radialDx, radialDy, radialDz);
+        outSample.speed = this.speed;
+        outSample.stream = this;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  update(dt, world, time = 0) {
+    if (world.activePalette && world.activePalette !== this._lastPalette) {
+      this.setPalette(world.activePalette);
+    }
+
+    this.isActive = !this.channelId || world.isChannelActive(this.channelId, this.zoneId);
+    this.activeSegmentCount = 0;
+
+    for (let i = 0; i < MAX_AETHER_SEGMENTS; i++) {
+      this.segments[i].mesh.visible = false;
+    }
+
+    this.emitterRing.rotation.z += dt * (this.isActive ? 2.4 : 0.35);
+    if (!this.isActive) return;
+
+    const rayMeshes = world.physics.getAllLaserMeshes();
+    const riftA = world.primaryRift;
+    const riftB = world.secondaryRift;
+    const linked = Boolean(riftA && riftB);
+
+    this._segOrigin.copy(this.position).addScaledVector(this.direction, 0.15);
+    this._segDir.copy(this.direction);
+
+    for (let s = 0; s < MAX_AETHER_SEGMENTS; s++) {
+      let bestDist = s === 0 ? this.maxLength : this.routedMaxLength;
+      let hitRift = null;
+      let exitRift = null;
+
+      this._raycaster.set(this._segOrigin, this._segDir);
+      this._raycaster.far = bestDist;
+      const hits = this._raycaster.intersectObjects(rayMeshes, false);
+      if (hits.length > 0 && hits[0].distance < bestDist) {
+        bestDist = hits[0].distance;
+      }
+
+      if (linked) {
+        const tA = this._raycastRift(this._segOrigin, this._segDir, riftA, bestDist + 0.2);
+        if (tA !== null && tA < bestDist + 0.2) {
+          bestDist = tA;
+          hitRift = riftA;
+          exitRift = riftB;
+        }
+        const tB = this._raycastRift(this._segOrigin, this._segDir, riftB, bestDist + 0.2);
+        if (tB !== null && tB < bestDist + 0.2) {
+          bestDist = tB;
+          hitRift = riftB;
+          exitRift = riftA;
+        }
+      }
+
+      if (bestDist < 0.3) break;
+
+      const seg = this.segments[s];
+      seg.start.copy(this._segOrigin);
+      seg.dir.copy(this._segDir);
+      seg.length = bestDist;
+
+      seg.mesh.position.copy(this._segOrigin).addScaledVector(this._segDir, bestDist * 0.5);
+      seg.mesh.quaternion.setFromUnitVectors(this._upAxis, this._segDir);
+      seg.mesh.scale.set(1, bestDist, 1);
+      seg.mat.uniforms.uTime.value = time;
+      seg.mat.uniforms.uLength.value = bestDist;
+      seg.mesh.visible = true;
+      this.activeSegmentCount += 1;
+
+      if (hitRift && exitRift) {
+        this._segOrigin.copy(exitRift.position).addScaledVector(exitRift.normal, 0.14);
+        this._segDir.copy(exitRift.normal).normalize();
+        continue;
+      }
+
+      break;
+    }
+  }
+}
