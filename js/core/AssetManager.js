@@ -25,7 +25,7 @@ export class AssetManager {
     ancient_tree:    { enabled: true,  path: './assets/models/ancient_tree.glb',    targetHeight: 16.0, anchor: 'bottom' },
     heartwood_tree:  { enabled: false, path: './assets/models/heartwood_tree.glb',  targetHeight: 22.0, anchor: 'bottom' },
     fern_clump:      { enabled: false, path: './assets/models/fern_clump.glb',      targetHeight: 0.72, anchor: 'bottom' },
-    runic_relic:     { enabled: false, path: './assets/models/runic_relic.glb',     targetHeight: 0.84, anchor: 'center' },
+    runic_relic:     { enabled: true,  path: './assets/models/runic_relic.glb',     targetHeight: 0.84, anchor: 'center' },
     resonance_prism: { enabled: false, path: './assets/models/resonance_prism.glb', targetHeight: 0.84, anchor: 'center' },
     stalker_bloom:   { enabled: false, path: './assets/models/stalker_bloom.glb',   targetHeight: 1.32, anchor: 'bottom' },
     lore_monolith:   { enabled: true,  path: './assets/models/lore_monolith.glb',   targetHeight: 2.85, anchor: 'bottom' },

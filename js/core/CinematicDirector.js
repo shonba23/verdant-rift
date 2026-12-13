@@ -1421,7 +1421,7 @@ export class CinematicDirector {
             </div>
             <div class="vr-cred-block">
               <div class="vr-cred-role">3D Models</div>
-              <div class="vr-cred-name">Rift gauntlet, Wayshrine, Lore Monolith and Ancient Tree made with Meshy</div>
+              <div class="vr-cred-name">Rift gauntlet, Runic Relic, Wayshrine, Lore Monolith and Ancient Tree made with Meshy</div>
               <div class="vr-cred-detail">meshy.ai · CC BY 4.0 · Stalker Bloom and Resonance Prism built in code</div>
             </div>
             <div class="vr-cred-block">
