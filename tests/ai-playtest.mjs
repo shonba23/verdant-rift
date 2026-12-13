@@ -18,7 +18,7 @@ const libs = ['tests/bot-lib.js', 'tests/ai/nav.js', 'tests/ai/agent.js'].map(f 
 for (const L of levels) {
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   const page = await browser.newPage({ viewport: { width: 640, height: 360 } });
-  await page.addInitScript(() => { localStorage.setItem('verdant_rift_quality', 'performance'); localStorage.setItem('verdant_rift_bloom_enabled', '0'); localStorage.setItem('verdant_rift_portal_res', '256'); });
+  await page.addInitScript(() => { localStorage.setItem('verdant_rift_test_mode', '1'); localStorage.setItem('verdant_rift_quality', 'performance'); localStorage.setItem('verdant_rift_bloom_enabled', '0'); localStorage.setItem('verdant_rift_portal_res', '256'); });
   const errors = [];
   page.on('pageerror', e => errors.push((e.stack || e.message).split('\n').slice(0, 3).join(' | ')));
   page.on('console', m => { const t = m.text(); if (m.type() === 'error') errors.push(t.slice(0, 300)); if (t.startsWith('[bot] AI') || t.startsWith('[bot] DEATH')) console.log('L' + L + ' ' + t.slice(6)); });

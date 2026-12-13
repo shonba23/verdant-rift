@@ -46,6 +46,8 @@ export const STORAGE_KEYS = Object.freeze({
   LEGACY_JOURNEY_SAVE_V1: 'verdant_rift_journey_v1',
   QUALITY: 'verdant_rift_quality',
   PORTAL_RES: 'verdant_rift_portal_res',
+  // Set only by tests/ and tools/ harnesses: lets them run lighter graphics on a software GPU
+  TEST_MODE: 'verdant_rift_test_mode',
   BLOOM_ENABLED: 'verdant_rift_bloom_enabled',
   VOLUME: 'verdant_rift_volume',
   MUSIC_VOLUME: 'verdant_rift_music_vol',
