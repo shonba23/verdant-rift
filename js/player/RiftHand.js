@@ -8,21 +8,24 @@ const DEFAULT_EMERALD = COLORS.RIFT_A || 0x36ffa4;
 const DEFAULT_SOLAR = COLORS.RIFT_B || 0xffc648;
 const DAMAGE_CRIMSON = 0xff3b30;
 
-// Pose data for public/assets/models/rift_hand.glb (measured from the mesh: wrist ring centre,
+// Pose data for public/assets/models/rift_hand.glb (measured from the mesh: wrist centre,
 // wrist->fingertip axis, back-of-hand direction, palm centre; all in raw model units).
 // `scale` and `mount` place it in the viewmodel rig (metres, rig-local).
+// The Meshy "Arcane Gauntlet of the Azure Core" is modelled upright (fingers +Y), back of the
+// hand toward +Z, as a LEFT hand: `mirrorX` flips it into the player's right hand.
 export const CUSTOM_MODEL_FRAME = {
-  wrist: [-0.2829, -0.5238, -0.1578],
-  axis: [0.4567, 0.1118, 0.8826],
-  dorsal: [0.2244, 0.9455, -0.2359],
-  palm: [-0.2829 + 0.4567 * 0.42 - 0.2244 * 0.16, -0.5238 + 0.1118 * 0.42 - 0.9455 * 0.16, -0.1578 + 0.8826 * 0.42 + 0.2359 * 0.16],
+  wrist: [0.0, -0.03, 0.05],
+  axis: [0.0, 1.0, 0.0],
+  dorsal: [0.0, 0.0, 1.0],
+  palm: [0.0, 0.32, -0.06],
+  mirrorX: true,
   scale: 0.175,
   mount: [0.0, -0.006, 0.068],
   // Relaxed "ready" hand low in the right corner, fingers reaching forward-left, forearm leaving
   // the frame (the old upright pose read like a frozen wave).
   // Held out on the right like a real right hand: forearm rising from the lower-right corner,
   // fingers forward and slightly in toward the crosshair.
-  idlePos: [0.39, -0.26, -0.62],
+  idlePos: [0.34, -0.21, -0.62],
   idleRot: [0.60, 0.00, 0.85],
   channelPos: [0.31, -0.17, -0.60],
   channelRot: [0.90, -0.20, 0.70],
@@ -909,16 +912,33 @@ export class RiftHand {
     inner.position.set(F.mount[0] - off.x, F.mount[1] - off.y, F.mount[2] - off.z);
     pivot.add(inner);
 
-    const armorMat = this._trackMat(new THREE.MeshStandardMaterial({
-      color: 0x16191e,
-      roughness: 0.34,
-      metalness: 0.82,
-      emissive: new THREE.Color(DEFAULT_GOLD),
-      emissiveMap: this._dorsalMaps.emissiveMap,
-      emissiveIntensity: 2.2,
-      bumpMap: this._dorsalMaps.bumpMap,
-      bumpScale: 0.6,
-    }));
+    // Keep the sculpt's own painted textures (obsidian plates, bronze vambrace, azure core); the
+    // glowing veins painted into the base colour become the charge-coloured emissive (see shader).
+    const srcMat = Array.isArray(meshes[0].material) ? meshes[0].material[0] : meshes[0].material;
+    const texturedSource = Boolean(srcMat?.map);
+    this._customTextured = texturedSource;
+    const armorMat = this._trackMat(texturedSource
+      ? new THREE.MeshStandardMaterial({
+        map: srcMat.map,
+        normalMap: srcMat.normalMap || null,
+        roughnessMap: srcMat.roughnessMap || null,
+        metalnessMap: srcMat.metalnessMap || null,
+        roughness: 1.0,
+        metalness: 1.0,
+        emissive: new THREE.Color(DEFAULT_GOLD),
+        emissiveIntensity: 2.2,
+        side: THREE.DoubleSide,
+      })
+      : new THREE.MeshStandardMaterial({
+        color: 0x16191e,
+        roughness: 0.34,
+        metalness: 0.82,
+        emissive: new THREE.Color(DEFAULT_GOLD),
+        emissiveMap: this._dorsalMaps.emissiveMap,
+        emissiveIntensity: 2.2,
+        bumpMap: this._dorsalMaps.bumpMap,
+        bumpScale: 0.6,
+      }));
     const ringMat = this._trackMat(new THREE.MeshStandardMaterial({
       color: 0xc99a3c,
       roughness: 0.26,
@@ -937,15 +957,23 @@ export class RiftHand {
     armorMat.onBeforeCompile = (shader) => {
       shader.uniforms.uRimColor = this._rimUniforms.uRimColor;
       shader.uniforms.uRimStrength = this._rimUniforms.uRimStrength;
+      // Textured sculpt: light only the painted glowing veins (saturated cyan/blue texels) with the
+      // charge colour, so the gauntlet's core pulses in the colour of the rift it is about to cast.
+      const veinGlow = texturedSource ? [
+        'vec4 veinTex = texture2D( map, vMapUv );',
+        'float vein = smoothstep( 0.10, 0.42, veinTex.b - max( veinTex.r, veinTex.g * 0.55 ) * 0.75 ) * smoothstep( 0.25, 0.6, veinTex.b );',
+        'totalEmissiveRadiance = emissive * vein * 0.3;',
+      ].join('\n') : '';
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', '#include <common>\nuniform vec3 uRimColor;\nuniform float uRimStrength;')
         .replace('#include <emissivemap_fragment>', [
           '#include <emissivemap_fragment>',
+          veinGlow,
           'float vRim = 1.0 - clamp(dot(normalize(normal), normalize(vViewPosition)), 0.0, 1.0);',
-          'totalEmissiveRadiance += uRimColor * pow(vRim, 4.0) * uRimStrength;',
+          `totalEmissiveRadiance += uRimColor * pow(vRim, 4.0) * uRimStrength * ${texturedSource ? '0.08' : '1.0'};`,
         ].join('\n'));
     };
-    armorMat.customProgramCacheKey = () => 'riftHandRim';
+    armorMat.customProgramCacheKey = () => (texturedSource ? 'riftHandRimVeins' : 'riftHandRim');
     this._customRingMat = ringMat;
 
     for (let i = 0; i < meshes.length; i++) {
@@ -954,6 +982,7 @@ export class RiftHand {
       const isRing = /ring/i.test(name);
       const m = new THREE.Mesh(src.geometry, isRing ? ringMat : armorMat);
       m.frustumCulled = false;
+      if (F.mirrorX) m.scale.x = -1;
       inner.add(m);
       if (isRing) this._customRingMesh = m;
     }
@@ -1445,7 +1474,11 @@ export class RiftHand {
     if (this._wristLight) {
       // The sculpted gauntlet is metallic and close to this light: keep it a subtle gold rim so the
       // obsidian armor does not read as solid gold in dark zones.
-      this._wristLight.intensity = this._customModelAttached
+      // The painted Meshy gauntlet carries its own colour: only a faint charge light at rest,
+      // flaring on casts, so its obsidian and bronze are not washed rift-green.
+      this._wristLight.intensity = this._customTextured
+        ? 0.08 + glowBoost * 0.08 + activePower * 0.7 + this._castFlash * 1.2 + hitJolt * 1.0
+        : this._customModelAttached
         ? 0.7 + glowBoost * 0.5 + activePower * 1.1 + this._castFlash * 1.4 + hitJolt * 1.2
         : 1.05 + activePower * 1.6 + this._castFlash * 1.2 + hitJolt * 1.4;
       this._tmpColor.copy(this._chargeColor).lerp(this._goldColor, 0.3);

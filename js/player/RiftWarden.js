@@ -20,6 +20,9 @@ import { CUSTOM_MODEL_FRAME } from './RiftHand.js';
  * Origin is at the feet; the figure faces -Z. Zero allocations per frame.
  */
 const GOLD = 0xffc65a;
+// Sculpted body (rift_warden.glb) anchors in raw model units (1.9 tall, centred on y = 0)
+const BODY_MODEL_HIP_Y = 0.0;
+const BODY_MODEL_FP_CUT_Y = 0.5;
 const MOTE_COUNT = 34;
 
 function makeCanvas(w, h) {
@@ -603,7 +606,8 @@ export class RiftWardenAvatar {
    * Model frame: fingers along -Z, back of hand +Y, wrist at origin after `CUSTOM_MODEL_FRAME`.
    */
   setGauntletModel(glbRoot) {
-    if (!glbRoot || !this.arms) return;
+    // The sculpted body already wears its own gauntlets
+    if (!glbRoot || !this.arms || this._bodyModel) return;
     const right = this.arms.find((a) => a.side > 0);
     if (!right) return;
     const meshes = [];
@@ -640,6 +644,121 @@ export class RiftWardenAvatar {
     this._gauntlet = outer;
     right.wrist.add(outer);
     right.fist.visible = false;
+    this._applyLayer();
+  }
+
+  /**
+   * Replaces the procedural figure with the sculpted Meshy body (public/assets/models/
+   * rift_warden.glb, "Arcane Shadow Sentinel"), normalized by AssetManager to stand on y = 0.
+   * The sculpt is a single static mesh, so its stride is done in the vertex shader: everything
+   * below the hips swings about the hip line, left and right legs in opposite phase (fed from the
+   * same stride phase as the footfalls). The first-person variant discards everything above the
+   * belt (and the hands at the sides) so looking down shows the legs and robe, never the inside
+   * of the hood. The floating waist rune band, rune halo and gold motes stay.
+   */
+  setBodyModel(glbRoot) {
+    if (!glbRoot || this._bodyModel) return;
+    const meshes = [];
+    glbRoot.traverse((o) => { if (o.isMesh && o.geometry) meshes.push(o); });
+    if (meshes.length === 0) return;
+
+    if (this._gauntlet) {
+      this._gauntlet.removeFromParent();
+      this._gauntlet = null;
+    }
+    for (const child of this.body.children) {
+      child.visible = child === this.waistBand || child === this.halo;
+    }
+
+    this._bodyUniforms = {
+      uStride: { value: 0 },
+      uHipY: { value: BODY_MODEL_HIP_Y },
+      uCutY: { value: this.firstPerson ? BODY_MODEL_FP_CUT_Y : 1e5 },
+      uCutHands: { value: this.firstPerson ? 1 : 0 },
+    };
+    const U = this._bodyUniforms;
+    const matCache = new Map();
+    for (const m of meshes) {
+      const src = Array.isArray(m.material) ? m.material[0] : m.material;
+      if (!matCache.has(src)) {
+        const hasMap = Boolean(src?.map);
+        const mat = new THREE.MeshStandardMaterial({
+          map: src?.map || null,
+          normalMap: src?.normalMap || null,
+          roughnessMap: src?.roughnessMap || null,
+          metalnessMap: src?.metalnessMap || null,
+          color: src?.map ? 0xffffff : 0x1a1d22,
+          roughness: src?.roughnessMap ? 1.0 : 0.5,
+          metalness: src?.metalnessMap ? 1.0 : 0.5,
+          emissive: new THREE.Color(0x6fd8ff),
+          emissiveIntensity: 1.0,
+          side: THREE.DoubleSide,
+        });
+        mat.onBeforeCompile = (shader) => {
+          Object.assign(shader.uniforms, U);
+          shader.vertexShader = shader.vertexShader
+            .replace('#include <common>', [
+              '#include <common>',
+              'uniform float uStride;',
+              'uniform float uHipY;',
+              'varying vec3 vBodyRaw;',
+            ].join('\n'))
+            .replace('#include <begin_vertex>', [
+              '#include <begin_vertex>',
+              'vBodyRaw = position;',
+              '{',
+              '  float legW = 1.0 - smoothstep(uHipY - 0.26, uHipY + 0.02, position.y);',
+              '  float sideW = smoothstep(0.0, 0.07, abs(position.x)) * (1.0 - smoothstep(0.25, 0.31, abs(position.x)));',
+              '  float ang = uStride * sign(position.x) * legW * sideW;',
+              '  float dy = transformed.y - uHipY;',
+              '  float cz = transformed.z;',
+              '  transformed.y = uHipY + dy * cos(ang) - cz * sin(ang);',
+              '  transformed.z = dy * sin(ang) + cz * cos(ang);',
+              '}',
+            ].join('\n'));
+          shader.fragmentShader = shader.fragmentShader
+            .replace('#include <common>', [
+              '#include <common>',
+              'uniform float uCutY;',
+              'uniform float uCutHands;',
+              'varying vec3 vBodyRaw;',
+            ].join('\n'))
+            .replace('#include <clipping_planes_fragment>', [
+              '#include <clipping_planes_fragment>',
+              'if (vBodyRaw.y > uCutY) discard;',
+              'if (uCutHands > 0.5 && abs(vBodyRaw.x) > 0.27 && vBodyRaw.y > -0.2) discard;',
+            ].join('\n'))
+            // First person looks down into the body cut at the shoulders: its inside is drawn as a
+            // flat dark core so it reads solid instead of hollow
+            .replace('#include <dithering_fragment>', this.firstPerson
+              ? '#include <dithering_fragment>\nif (!gl_FrontFacing) gl_FragColor = vec4(0.022, 0.025, 0.03, 1.0);'
+              : '#include <dithering_fragment>')
+            .replace('#include <emissivemap_fragment>', !hasMap ? '#include <emissivemap_fragment>' : [
+              '#include <emissivemap_fragment>',
+              // Painted glowing runes (bright saturated cyan/blue texels) light up for real
+              'vec4 bodyTex = texture2D( map, vMapUv );',
+              'float bodyGlow = smoothstep( 0.08, 0.35, bodyTex.b - bodyTex.r ) * smoothstep( 0.35, 0.75, bodyTex.b );',
+              'totalEmissiveRadiance = emissive * bodyGlow;',
+            ].join('\n'));
+        };
+        mat.customProgramCacheKey = () => (this.firstPerson ? 'riftWardenBodyFP' : 'riftWardenBody');
+        this.kit.materials.push(mat);
+        matCache.set(src, mat);
+      }
+      m.material = matCache.get(src);
+      m.castShadow = false;
+      m.receiveShadow = false;
+      m.frustumCulled = false;
+    }
+    this._bodyMaterials = [...matCache.values()];
+
+    // Sculpt faces +Z; the avatar faces -Z
+    const holder = new THREE.Group();
+    holder.rotation.y = Math.PI;
+    holder.add(glbRoot);
+    this._bodyModel = holder;
+    this.body.add(holder);
+    if (this.motes) this.motes.visible = true;
     this._applyLayer();
   }
 
@@ -689,6 +808,12 @@ export class RiftWardenAvatar {
       leg.hip.rotation.x = swing + this._air * 0.35 + (this.firstPerson ? 0.2 : 0);
       leg.knee.rotation.x = -lift - this._air * 0.55;
       leg.ankle.rotation.x = lift * 0.35 - swing * 0.2;
+    }
+    if (this._bodyUniforms) {
+      // Sculpted body: thigh swing about the hip line (right leg = +x in model space)
+      this._bodyUniforms.uStride.value = Math.sin(ph) * 0.42 * w * (1 - this._air * 0.6);
+      const glow = 0.75 + 0.35 * Math.sin(t * 2.1);
+      for (const m of this._bodyMaterials) m.emissiveIntensity = glow;
     }
 
     // Tabard + cloak trail behind the motion and ripple
