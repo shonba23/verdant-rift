@@ -1,0 +1,37 @@
+name: Build Windows installer and publish a Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Build installer and portable exe
+        run: npx vite build && npx electron-builder --win --publish never
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'v6.3.0' }}
+          name: VERDANT RIFT ${{ github.ref_type == 'tag' && github.ref_name || 'v6.3.0' }}
+          body: |
+            Windows build of VERDANT RIFT.
+
+            - **VERDANT RIFT Setup x.y.z.exe**: installer (Start menu and desktop shortcut).
+            - **VERDANT RIFT x.y.z.exe**: portable, no install needed.
+
+            Windows may show a SmartScreen warning because the app is not code-signed: choose "More info" then "Run anyway".
+
+            Or play in your browser: https://shonba23.github.io/verdant-rift/
+          files: |
+            release/*.exe
