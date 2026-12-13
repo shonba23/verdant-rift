@@ -131,11 +131,11 @@ export class GameEngine {
     this.events = new EngineEventBus();
 
     // Load persisted display & comfort preferences
-    // The game ships with one look: the best graphics preset and the sharpest rifts.
-    // Only the automated test harness (software GPU) may pick a lighter preset.
+    // The game ships with one look: the Performance preset (shon's choice), levelled up in Constants.js.
+    // Only the automated test harness (software GPU) may pick another preset.
     const testMode = localStorage.getItem(STORAGE_KEYS.TEST_MODE) === '1';
-    this.quality = testMode ? (localStorage.getItem(STORAGE_KEYS.QUALITY) || 'high') : 'high';
-    if (!QUALITY_PRESETS[this.quality]) this.quality = 'high';
+    this.quality = testMode ? (localStorage.getItem(STORAGE_KEYS.QUALITY) || 'performance') : 'performance';
+    if (!QUALITY_PRESETS[this.quality]) this.quality = 'performance';
 
     const savedPortalRes = Number(localStorage.getItem(STORAGE_KEYS.PORTAL_RES));
     this.portalResolution = testMode && PORTAL_RESOLUTIONS.includes(savedPortalRes)
