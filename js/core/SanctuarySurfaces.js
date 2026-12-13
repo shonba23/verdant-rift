@@ -1431,3 +1431,244 @@ export function paintAshlarBlocks(size = 512, metres = 2.8, cavern = false) {
     normalStrength: 2.4,
   });
 }
+
+// ---------------------------------------------------------------------------
+// 3. SANCTUARY DEEP WATER HAZARD — one whirlpool per 4 m tile
+// ---------------------------------------------------------------------------
+/**
+ * Dark churning hazard water. The centre of each tile holds a spiral whirlpool that the
+ * material spins rigidly in its shader; the outer ring (r > 0.42 tile) is kept rotationally
+ * even so the spin never shows a seam, and the corners are seamless periodic chop.
+ * Returns color, normal, mask (G roughness) and emissive (arcane hazard glow) canvases.
+ */
+export function paintHazardWater(size = 512) {
+  const W = size;
+  const color = makeCanvas(W, W);
+  const emissive = makeCanvas(W, W);
+  const mask = makeCanvas(W, W);
+  const cctx = color.getContext('2d', { willReadFrequently: true });
+  const ectx = emissive.getContext('2d', { willReadFrequently: true });
+  const mctx = mask.getContext('2d', { willReadFrequently: true });
+  const cImg = cctx.createImageData(W, W);
+  const eImg = ectx.createImageData(W, W);
+  const mImg = mctx.createImageData(W, W);
+  const h = new Float32Array(W * W);
+
+  const chop = fbm([
+    { n: periodicNoise(6, 6, 501), w: 0.5 },
+    { n: periodicNoise(14, 14, 502), w: 0.3 },
+    { n: periodicNoise(34, 34, 503), w: 0.2 },
+  ]);
+  const streak = periodicNoise(48, 48, 504);
+  const arms = 3;
+  const tight = 5.5;
+
+  for (let y = 0; y < W; y++) {
+    for (let x = 0; x < W; x++) {
+      const u = x / W;
+      const v = y / W;
+      const dx = u - 0.5;
+      const dy = v - 0.5;
+      const r = Math.hypot(dx, dy);
+      const th = Math.atan2(dy, dx);
+      // Calm, rotationally even band where the shader's spin fades out (r 0.36-0.46), so the
+      // spinning vortex never shears or shows a seam against the still outer water.
+      const band = smooth(0.33, 0.37, r) * smooth(0.48, 0.45, r);
+      const n = chop(u, v) * (1 - band) + 0.42 * band;
+
+      // Spiral foam arms, strongest mid-radius, gone by r = 0.42 (rotationally even beyond)
+      const phase = th * arms + Math.log(r + 0.015) * tight + (n - 0.5) * 2.2;
+      const arm = Math.pow(Math.max(0, Math.sin(phase)), 6);
+      const spiralK = smooth(0.36, 0.26, r) * smooth(0.02, 0.09, r);
+      const fineStreak = Math.pow(Math.max(0, Math.sin(phase * 3.0 + streak(u, v) * 3)), 10) * 0.5;
+      const foamSpiral = clamp01((arm + fineStreak) * spiralK);
+      // Outer chop foam (periodic, seamless), faded inside the vortex
+      const outerK = smooth(0.3, 0.46, r);
+      const foamChop = clamp01((n - 0.66) * 3) * outerK;
+      const foam = Math.max(foamSpiral, foamChop * 0.8) * (1 - band);
+
+      // Funnel: the eye sinks and darkens
+      const eye = Math.exp(-(r * r) / 0.006);
+      const depthTone = 1 - eye * 0.85;
+
+      const br = 14 + n * 18;
+      const bg = 46 + n * 34;
+      const bb = 52 + n * 30;
+      const i = (y * W + x) * 4;
+      cImg.data[i] = (br + foam * 140) * depthTone;
+      cImg.data[i + 1] = (bg + foam * 150) * depthTone;
+      cImg.data[i + 2] = (bb + foam * 140) * depthTone;
+      cImg.data[i + 3] = 255;
+
+      // Arcane hazard glow: faint along the spiral arms, a ring around the eye
+      const ring = Math.exp(-Math.pow((r - 0.07) / 0.025, 2));
+      const glow = clamp01(foamSpiral * 0.3 + ring * 0.8 + n * 0.05 * (1 - band));
+      eImg.data[i] = glow * 40;
+      eImg.data[i + 1] = glow * 230;
+      eImg.data[i + 2] = glow * 190;
+      eImg.data[i + 3] = 255;
+
+      mImg.data[i] = 255;
+      mImg.data[i + 1] = (0.1 + foam * 0.45) * 255;
+      mImg.data[i + 2] = 0;
+      mImg.data[i + 3] = 255;
+
+      h[y * W + x] = n * 0.35 + foam * 0.25 - eye * 0.6 * smooth(0.0, 0.2, 0.2 - r);
+    }
+  }
+  cctx.putImageData(cImg, 0, 0);
+  ectx.putImageData(eImg, 0, 0);
+  mctx.putImageData(mImg, 0, 0);
+  const normal = normalCanvasFromHeight(h, W, W, 6.0);
+  return { color, normal, mask, emissive };
+}
+
+/** Soft drifting mist (white, alpha from periodic noise) for layers above hazard water. */
+export function paintMist(size = 256) {
+  const W = size;
+  const c = makeCanvas(W, W);
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  const img = ctx.createImageData(W, W);
+  const n = fbm([
+    { n: periodicNoise(4, 4, 801), w: 0.6 },
+    { n: periodicNoise(10, 10, 802), w: 0.4 },
+  ]);
+  for (let y = 0; y < W; y++) {
+    for (let x = 0; x < W; x++) {
+      const a = smooth(0.42, 0.78, n(x / W, y / W));
+      const i = (y * W + x) * 4;
+      img.data[i] = 215;
+      img.data[i + 1] = 240;
+      img.data[i + 2] = 235;
+      img.data[i + 3] = a * 255;
+    }
+  }
+  ctx.putImageData(img, 0, 0);
+  return c;
+}
+
+// ---------------------------------------------------------------------------
+// 4. SANCTUARY GRASS BLOCK — meadow turf ground for a 4 m bed
+// ---------------------------------------------------------------------------
+export function paintMeadowTurf(size = 512) {
+  const W = size;
+  const s = W / 4;
+  const L = new Layers(W, W, s);
+  const rand = rng(31337);
+  L.fill('#2f3a1e', 120, 1, 0);
+
+  const wrapDraw = (x, y, r, fn) => {
+    for (const ox of [-W, 0, W]) {
+      for (const oy of [-W, 0, W]) {
+        const px = x + ox;
+        const py = y + oy;
+        if (px < -r || px > W + r || py < -r || py > W + r) continue;
+        fn(px, py);
+      }
+    }
+  };
+
+  // Soil / moss mottling
+  for (let i = 0; i < 220; i++) {
+    const x = rand() * W;
+    const y = rand() * W;
+    const r = 6 + rand() * 26;
+    const mossy = rand() < 0.6;
+    wrapDraw(x, y, r, (px, py) => {
+      const g = L.c.createRadialGradient(px, py, 0, px, py, r);
+      g.addColorStop(0, mossy ? 'rgba(74,104,40,0.55)' : 'rgba(70,56,36,0.45)');
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      L.c.fillStyle = g;
+      L.c.fillRect(px - r, py - r, r * 2, r * 2);
+    });
+  }
+
+  // Dense blades: short strokes leaning in a gentle common direction
+  for (let i = 0; i < 9000; i++) {
+    const x = rand() * W;
+    const y = rand() * W;
+    const len = 4 + rand() * 11;
+    const ang = -Math.PI / 2 + (rand() - 0.5) * 1.3;
+    const shade = 0.7 + rand() * 0.6;
+    const dry = rand() < 0.08;
+    const cr = dry ? 128 * shade : 56 * shade;
+    const cg = dry ? 120 * shade : (96 + rand() * 40) * shade;
+    const cb = dry ? 62 * shade : 32 * shade;
+    wrapDraw(x, y, len, (px, py) => {
+      L.c.strokeStyle = rgb(cr, cg, cb, 0.9);
+      L.c.lineWidth = 1 + rand() * 0.8;
+      L.c.beginPath();
+      L.c.moveTo(px, py);
+      L.c.lineTo(px + Math.cos(ang) * len, py + Math.sin(ang) * len);
+      L.c.stroke();
+      L.h.strokeStyle = grey(150 + rand() * 90);
+      L.h.lineWidth = 1.4;
+      L.h.beginPath();
+      L.h.moveTo(px, py);
+      L.h.lineTo(px + Math.cos(ang) * len, py + Math.sin(ang) * len);
+      L.h.stroke();
+    });
+  }
+
+  // Clover patches (three round leaflets)
+  for (let p = 0; p < 18; p++) {
+    const cx = rand() * W;
+    const cy = rand() * W;
+    const count = 6 + Math.floor(rand() * 10);
+    for (let k = 0; k < count; k++) {
+      const x = cx + (rand() - 0.5) * 34;
+      const y = cy + (rand() - 0.5) * 34;
+      const r = 2.4 + rand() * 1.8;
+      const rot = rand() * Math.PI * 2;
+      wrapDraw(x, y, r * 3, (px, py) => {
+        for (let l = 0; l < 3; l++) {
+          const a = rot + (l * Math.PI * 2) / 3;
+          L.c.fillStyle = rgb(70 + rand() * 20, 132 + rand() * 30, 52);
+          L.c.beginPath();
+          L.c.arc(px + Math.cos(a) * r, py + Math.sin(a) * r, r, 0, Math.PI * 2);
+          L.c.fill();
+          L.h.fillStyle = grey(230);
+          L.h.beginPath();
+          L.h.arc(px + Math.cos(a) * r, py + Math.sin(a) * r, r, 0, Math.PI * 2);
+          L.h.fill();
+        }
+      });
+    }
+  }
+
+  // Small yellow and white wildflowers
+  for (let i = 0; i < 70; i++) {
+    const x = rand() * W;
+    const y = rand() * W;
+    const yellow = rand() < 0.7;
+    const r = 1.8 + rand() * 1.6;
+    wrapDraw(x, y, r * 2, (px, py) => {
+      L.c.fillStyle = yellow ? 'rgb(236,196,52)' : 'rgb(236,232,214)';
+      for (let k = 0; k < 5; k++) {
+        const a = (k / 5) * Math.PI * 2;
+        L.c.beginPath();
+        L.c.arc(px + Math.cos(a) * r, py + Math.sin(a) * r, r * 0.7, 0, Math.PI * 2);
+        L.c.fill();
+      }
+      L.c.fillStyle = yellow ? 'rgb(170,110,30)' : 'rgb(230,190,60)';
+      L.c.beginPath();
+      L.c.arc(px, py, r * 0.55, 0, Math.PI * 2);
+      L.c.fill();
+      L.h.fillStyle = grey(250);
+      L.h.beginPath();
+      L.h.arc(px, py, r * 1.6, 0, Math.PI * 2);
+      L.h.fill();
+    });
+  }
+
+  return finishSurface(L, {
+    seed: 4242,
+    periodX: 32,
+    periodY: 32,
+    mossAmount: 0,
+    verdigris: 0,
+    normalStrength: 1.8,
+    grainAmp: 0.12,
+    heightGrain: 0.04,
+  });
+}

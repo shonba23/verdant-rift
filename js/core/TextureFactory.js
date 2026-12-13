@@ -5,6 +5,9 @@ import {
   paintSanctuaryMedallion,
   paintSanctuaryWall,
   paintAshlarBlocks,
+  paintHazardWater,
+  paintMist,
+  paintMeadowTurf,
 } from './SanctuarySurfaces.js';
 
 /**
@@ -95,6 +98,7 @@ export class TextureFactory {
     this._textures = [];
     this._acidTextures = [];
     this._moonstoneMat = null;
+    this._swirlTime = { value: 0 };
     this._acidMat = null;
 
     this._buildAllMaterials();
@@ -167,8 +171,9 @@ export class TextureFactory {
       tex.offset.y = (tex.offset.y + safeDt * 0.028) % 1;
     }
     if (this._acidMat) {
-      this._acidMat.emissiveIntensity = 0.72 + Math.sin(elapsed * 2.2) * 0.14;
+      this._acidMat.emissiveIntensity = 0.5 + Math.sin(elapsed * 2.2) * 0.14;
     }
+    this._swirlTime.value = elapsed;
   }
 
   setAnisotropy(level) {
@@ -228,6 +233,10 @@ export class TextureFactory {
     this._materials.set('forestGround', this._createForestGroundMaterial());
     this._materials.set('cube', this._createRunicRelicStoneMaterial());
     this._materials.set('torchFlame', this._createTorchFlameMaterial());
+    this._materials.set('hazardMist', this._createHazardMistMaterial(0));
+    this._materials.set('hazardMist2', this._createHazardMistMaterial(1));
+    this._materials.set('meadowTurf', this._createMeadowTurfMaterial());
+    this._materials.set('rustIron', this._createRustIronMaterial());
     // Decorative-only buckets (door archways, sconces): same look, never collider-backed
     this._materials.set('archStone', this._materials.get('dark'));
     this._materials.set('archBronze', this._materials.get('trimMetal'));
@@ -880,43 +889,83 @@ export class TextureFactory {
     });
   }
 
+  /**
+   * Sanctuary Deep Water Hazard: dark churning water with one whirlpool per 4 m tile. The
+   * vortex is spun rigidly around each tile centre in the shader (no texture winding), with
+   * an arcane emissive glow that pulses in update().
+   */
   _createAcidMireMaterial() {
-    const size = 256;
-    const c = makeCanvas(size);
-    const ctx = c.getContext('2d');
-    const n1 = createTileNoise(8, 2219);
-    const n2 = createTileNoise(16, 4493);
-
-    const img = ctx.createImageData(size, size);
-    const d = img.data;
-    for (let y = 0; y < size; y++) {
-      const v = y / size;
-      for (let x = 0; x < size; x++) {
-        const u = x / size;
-        const w = n1(u, v) * 0.65 + n2(u, v) * 0.35;
-        const foam = w > 0.68 ? (w - 0.68) * 3.1 : 0;
-        const idx = (y * size + x) * 4;
-        d[idx] = Math.min(255, Math.floor(24 + w * 46 + foam * 115));
-        d[idx + 1] = Math.min(255, Math.floor(72 + w * 115 + foam * 95));
-        d[idx + 2] = Math.min(255, Math.floor(42 + w * 54 + foam * 40));
-        d[idx + 3] = 255;
-      }
-    }
-    ctx.putImageData(img, 0, 0);
-
-    const map = this._registerTexture(c, { colorSpace: THREE.SRGBColorSpace });
-    this._acidTextures.push(map);
-
+    const painted = paintHazardWater(512);
+    const mask = this._registerTexture(painted.mask, { colorSpace: THREE.NoColorSpace });
     const mat = new THREE.MeshStandardMaterial({
-      map,
-      emissive: new THREE.Color(0x28c868),
-      emissiveMap: map,
-      emissiveIntensity: 0.72,
-      roughness: 0.26,
-      metalness: 0.12,
+      map: this._registerTexture(painted.color, { colorSpace: THREE.SRGBColorSpace }),
+      normalMap: this._registerTexture(painted.normal, { colorSpace: THREE.NoColorSpace }),
+      normalScale: new THREE.Vector2(1.2, 1.2),
+      roughnessMap: mask,
+      roughness: 1.0,
+      metalness: 0.05,
+      emissive: new THREE.Color(0x2ae0b8),
+      emissiveMap: this._registerTexture(painted.emissive, { colorSpace: THREE.SRGBColorSpace }),
+      emissiveIntensity: 0.5,
     });
+    const swirlTime = this._swirlTime;
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uSwirlTime = swirlTime;
+      shader.fragmentShader = shader.fragmentShader
+        .replace('void main() {', `uniform float uSwirlTime;
+vec2 vrSwirl(vec2 uv) {
+  vec2 cell = floor(uv);
+  vec2 f = uv - cell - 0.5;
+  float r = length(f);
+  // Per-tile variety: random start angle, speed and spin direction (mirrored vortex)
+  float h = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+  float dir = h > 0.5 ? 1.0 : -1.0;
+  f.x *= dir;
+  float a = (-uSwirlTime * (0.6 + h * 0.7) + h * 6.2831) * smoothstep(0.44, 0.38, r);
+  float s = sin(a);
+  float c = cos(a);
+  return cell + 0.5 + mat2(c, s, -s, c) * f;
+}
+void main() {
+  vec2 vrUv = vrSwirl(vMapUv);`)
+        .replace('#include <map_fragment>', THREE.ShaderChunk.map_fragment.replace(/vMapUv/g, 'vrUv'))
+        .replace('#include <roughnessmap_fragment>', THREE.ShaderChunk.roughnessmap_fragment.replace(/vRoughnessMapUv/g, 'vrUv'))
+        .replace('#include <normal_fragment_maps>', THREE.ShaderChunk.normal_fragment_maps.replace(/vNormalMapUv/g, 'vrUv'))
+        .replace('#include <emissivemap_fragment>', THREE.ShaderChunk.emissivemap_fragment.replace(/vEmissiveMapUv/g, 'vrUv'));
+    };
+    mat.customProgramCacheKey = () => 'vr-hazard-swirl';
     this._acidMat = mat;
     return mat;
+  }
+
+  /** Drifting mist sheet over hazard water (two layers share the look, scroll separately). */
+  _createHazardMistMaterial(layer = 0) {
+    const tex = this._registerTexture(paintMist(256), { colorSpace: THREE.SRGBColorSpace });
+    this._acidTextures.push(tex);
+    if (layer === 1) tex.offset.set(0.37, 0.61);
+    return new THREE.MeshBasicMaterial({
+      map: tex,
+      color: new THREE.Color(layer === 0 ? 0xbfeee2 : 0x9fe8d8),
+      transparent: true,
+      opacity: layer === 0 ? 0.32 : 0.22,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      fog: true,
+    });
+  }
+
+  /** Meadow turf ground for the Sanctuary Grass Block beds. */
+  _createMeadowTurfMaterial() {
+    const painted = paintMeadowTurf(512);
+    const mat = this._surfaceMaterial(painted, { normalScale: 0.8 });
+    mat.metalness = 0.0;
+    mat.metalnessMap = null;
+    return mat;
+  }
+
+  /** Dark rusted iron for the submerged hazard spikes. */
+  _createRustIronMaterial() {
+    return new THREE.MeshStandardMaterial({ color: 0x4a3a30, roughness: 0.62, metalness: 0.55, flatShading: true });
   }
 
   _createCavernCrystalMaterial() {
