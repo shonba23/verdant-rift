@@ -1205,13 +1205,16 @@ export class WorldStreamer {
     this.ripples.push({ mesh, life: 0.34, maxLife: 0.34 });
   }
 
-  spawnLaserFlash(fromPos, toPos, color) {
-    this._tmpStart.set(fromPos.x, fromPos.y - 0.16, fromPos.z);
+  spawnLaserFlash(fromPos, toPos, color, exactStart = false) {
+    // exactStart: fromPos is already the gauntlet's palm; otherwise drop a little below the eye
+    this._tmpStart.set(fromPos.x, fromPos.y - (exactStart ? 0 : 0.16), fromPos.z);
     const isPrimary = color === RIFT_COLOR.PRIMARY || color === RIFT_COLOR.GREEN;
     const hex = isPrimary ? this.activePalette.riftA : this.activePalette.riftB;
 
     const orb = new THREE.Mesh(this._orbGeo, this._getParticleMat(hex));
     orb.position.copy(this._tmpStart);
+    // From the palm the orb sits right in front of the camera: keep it a small spark
+    if (exactStart) orb.scale.setScalar(0.3);
     this.vfxGroup.add(orb);
 
     const dist = Math.max(0.1, this._tmpStart.distanceTo(toPos));
@@ -1225,7 +1228,7 @@ export class WorldStreamer {
     streak.position.addVectors(this._tmpStart, toPos).multiplyScalar(0.5);
     this._tmpDir.subVectors(toPos, this._tmpStart).multiplyScalar(1 / dist);
     streak.quaternion.setFromUnitVectors(this._upAxis, this._tmpDir);
-    streak.scale.set(1, dist, 1);
+    streak.scale.set(exactStart ? 0.45 : 1, dist, exactStart ? 0.45 : 1);
     this.vfxGroup.add(streak);
 
     this.projectiles.push({
