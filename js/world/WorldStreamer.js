@@ -387,7 +387,7 @@ export class WorldStreamer {
 
     for (let i = 0; i < BUTTERFLY_COUNT; i++) {
       this._bfBaseX[i] = (Math.random() - 0.5) * 26;
-      this._bfBaseY[i] = 1.0 + Math.random() * 5.2;
+      this._bfBaseY[i] = 0.5 + Math.random() * 3.4; // low over the grass and meadow beds
       this._bfBaseZ[i] = (Math.random() - 0.5) * 28;
       this._bfRadius[i] = 1.1 + Math.random() * 2.4;
       this._bfSpeed[i] = (i % 2 === 0 ? 1 : -1) * (0.55 + Math.random() * 0.65);
@@ -396,6 +396,41 @@ export class WorldStreamer {
     }
 
     this.scene.add(this._butterflyMesh);
+  }
+
+  /**
+   * Swaps the flat butterfly cards for shon's Meshy "Bioluminescent Sanctuary Butterfly" once the
+   * GLB has loaded. The model has no texture, so wings get a glowing teal-to-cyan vertex tint.
+   */
+  _tryButterflyModel() {
+    const parts = this.assets?.getInstancedParts?.('butterfly');
+    if (!parts || parts.length === 0) return;
+    this._bfModelReady = true;
+    const geo = parts[0].geometry.clone();
+    geo.computeBoundingBox();
+    const bb = geo.boundingBox;
+    const halfX = Math.max(1e-4, (bb.max.x - bb.min.x) * 0.5);
+    const p = geo.attributes.position;
+    const col = new Float32Array(p.count * 3);
+    for (let i = 0; i < p.count; i++) {
+      const w = Math.min(1, Math.abs(p.getX(i)) / halfX);
+      const wing = Math.min(1, Math.max(0, (w - 0.12) / 0.3));
+      const tip = w * w;
+      col[i * 3] = 0.06 + wing * (0.08 + tip * 0.45);
+      col[i * 3 + 1] = 0.07 + wing * (0.5 + tip * 0.45);
+      col[i * 3 + 2] = 0.09 + wing * (0.55 + tip * 0.4);
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const mat = new THREE.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.45,
+      metalness: 0.1,
+      emissive: new THREE.Color(0x1aa89a),
+      emissiveIntensity: 0.45,
+      side: THREE.DoubleSide,
+    });
+    this._butterflyMesh.geometry = geo;
+    this._butterflyMesh.material = mat;
   }
 
   _setupCanopyBirds() {
@@ -527,6 +562,7 @@ export class WorldStreamer {
     }
 
     if (this._butterflyMesh) {
+      if (!this._bfModelReady) this._tryButterflyModel();
       this._butterflyMesh.visible = showAmbient;
       if (showAmbient) {
         const dummy = this._bfDummy;
@@ -546,6 +582,8 @@ export class WorldStreamer {
           dummy.position.set(bx, by, bz);
           dummy.rotation.set(0.18 * Math.sin(time * 3.0 + p), yaw, 0.22 * Math.cos(ang));
           dummy.scale.setScalar(this._bfScale[i]);
+          // Wing beat for the Meshy model: fold the V of the wings in and out
+          if (this._bfModelReady) dummy.scale.x *= 0.3 + 0.7 * Math.abs(Math.cos(time * 13.0 + p * 3.0));
           dummy.updateMatrix();
           this._butterflyMesh.setMatrixAt(i, dummy.matrix);
         }

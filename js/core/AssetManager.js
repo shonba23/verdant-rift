@@ -31,6 +31,8 @@ export class AssetManager {
     lore_monolith:   { enabled: true,  path: './assets/models/lore_monolith.glb',   targetHeight: 2.85, anchor: 'bottom' },
     wayshrine:       { enabled: true,  path: './assets/models/wayshrine.glb',       targetHeight: 2.35, anchor: 'bottom' },
     rift_hand:       { enabled: true,  path: './assets/models/rift_hand.glb',       targetHeight: 0.42, anchor: 'center' },
+    // Bioluminescent Sanctuary Butterfly (Meshy, CC BY 4.0): body along Z, wings up in a V
+    butterfly:       { enabled: true,  path: './assets/models/butterfly.glb',       targetHeight: 0.22, anchor: 'center' },
   };
 
   static enableModel(key, customPath = null) {
