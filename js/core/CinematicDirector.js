@@ -1420,9 +1420,9 @@ export class CinematicDirector {
               <div class="vr-cred-detail">SYLVA voiced with Kokoro-82M text-to-speech (Apache 2.0) · Adaptive Biome Stems · Spatial Resonance Foley</div>
             </div>
             <div class="vr-cred-block">
-              <div class="vr-cred-role">Rift Gauntlet Model</div>
-              <div class="vr-cred-name">Hand model made with Meshy</div>
-              <div class="vr-cred-detail">meshy.ai · CC BY 4.0</div>
+              <div class="vr-cred-role">3D Models</div>
+              <div class="vr-cred-name">Rift gauntlet, Wayshrine, Lore Monolith and Ancient Tree made with Meshy</div>
+              <div class="vr-cred-detail">meshy.ai · CC BY 4.0 · Stalker Bloom and Resonance Prism built in code</div>
             </div>
             <div class="vr-cred-block">
               <div class="vr-cred-role">Technology Stack</div>

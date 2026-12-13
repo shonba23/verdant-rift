@@ -53,7 +53,10 @@ longer matches its on-screen text.
 ## Credits
 
 - Game design and development: Shon Bashonik
-- Rift gauntlet: Hand model made with [Meshy](https://www.meshy.ai), licensed CC BY 4.0
+- 3D models made with [Meshy](https://www.meshy.ai), licensed CC BY 4.0: rift gauntlet (hand),
+  Wayshrine, Lore Monolith ("Runestone Halo Monolith") and Ancient Tree ("Ancient Forest Titan").
+  Optimised for the game (decimated, textures resized to 1K). The Stalker Bloom and
+  Resonance Prism are built in code from reference sheets.
 - Voice of SYLVA: [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) text-to-speech
   (Apache 2.0, voice `bm_lewis`), aged and made ghostly by `tools/voice/generate.py`
 - Built with [Three.js](https://threejs.org), [Vite](https://vitejs.dev) and
