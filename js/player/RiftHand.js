@@ -14,7 +14,7 @@ const DAMAGE_CRIMSON = 0xff3b30;
 // The Meshy "Arcane Gauntlet of the Azure Core" is modelled upright (fingers +Y), back of the
 // hand toward +Z, as a LEFT hand: `mirrorX` flips it into the player's right hand.
 // Which hand the player holds the gauntlet in. 'left' mirrors the whole viewmodel rig (see constructor).
-export const HAND_SIDE = 'left';
+export const HAND_SIDE = 'right';
 
 export const CUSTOM_MODEL_FRAME = {
   wrist: [0.0, -0.03, 0.05],
@@ -869,6 +869,27 @@ export class RiftHand {
     renderer.clearDepth();
     renderer.render(this.scene, this.camera);
     renderer.autoClear = prevAutoClear;
+  }
+
+  /**
+   * Where the palm (cast orb) sits on screen, in normalized device coords of the viewmodel camera.
+   * PlayerController uses it to start rift shots from the gauntlet instead of the eye.
+   * @param {THREE.Vector2} out
+   * @returns {boolean} false when there is no palm to aim from
+   */
+  getPalmNDC(out) {
+    const palm = this._castOrb;
+    if (!palm || !out) return false;
+    this.scene.updateMatrixWorld();
+    this.camera.updateMatrixWorld();
+    palm.getWorldPosition(this._palmTmp || (this._palmTmp = new THREE.Vector3()));
+    this._palmTmp.project(this.camera);
+    if (!Number.isFinite(this._palmTmp.x) || !Number.isFinite(this._palmTmp.y)) return false;
+    out.set(
+      Math.max(-1, Math.min(1, this._palmTmp.x)),
+      Math.max(-1, Math.min(1, this._palmTmp.y))
+    );
+    return true;
   }
 
   onResize(aspect) {

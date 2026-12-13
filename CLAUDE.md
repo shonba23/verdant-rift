@@ -8,7 +8,7 @@ Owner: shon (GitHub shonba23). Live: https://shonba23.github.io/verdant-rift/ (g
 - Do NOT edit `version` in package.json and do not run a Windows release unless shon asks.
   Any push to main that touches package.json triggers `.github/workflows/release.yml`.
 - Do NOT re-record the trailer (`site/media/trailer*.mp4`, `tools/trailer/`) unless shon asks.
-- Game runs on the Performance preset only. The gauntlet is a LEFT hand. SYLVA is an old ghost wizard, he/him.
+- Game runs on the Performance preset only. The gauntlet is a RIGHT hand (HAND_SIDE in RiftHand.js). SYLVA is an old ghost wizard, he/him.
 
 ## Commands
 - `npm test` (Vitest, `tests/unit/`). Run one file: `npx vitest run tests/unit/<name>.test.js`
