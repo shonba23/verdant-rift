@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import { COLORS } from './Constants.js';
+import {
+  paintSanctuaryFloor,
+  paintSanctuaryMedallion,
+  paintSanctuaryWall,
+  paintAshlarBlocks,
+} from './SanctuarySurfaces.js';
 
 /**
  * Deterministic PRNG (Mulberry32) so procedural painterly textures stay identical
@@ -57,11 +63,11 @@ function makeCanvas(size) {
  * Verdant Rift v6.4 — Stylized Painterly PBR Texture & Material Factory (`TextureFactory`).
  *
  * Generates paired Color + Bump + Roughness (+ selective Emissive) CanvasTextures at boot:
- *  - `floor`       : Beveled weathered stone flagstones, deep dark mortar seams, warm-grey
- *                    and sage tonal variation, hairline cracks, and organic moss clusters
- *                    hugging tile edges and seams.
- *  - `dark`        : Crisp staggered courtyard masonry blocks with dark weathered crevices,
- *                    top bevel highlights, and subtle lichen accents.
+ *  - `floor`       : 4 m Sanctuary Floor Tile: weathered flagstones with moss in the joints and
+ *                    an inlaid bronze/verdigris octagonal rune lattice (+ `floorMedallion` decal).
+ *  - `sanctuaryWall`: 4 m Sanctuary Wall Panel: pilasters, bronze bands, knotwork relief, rune
+ *                    frieze, ivy and a carved plinth (normal + roughness/metal maps).
+ *  - `dark`        : Weathered ashlar blocks matching the sanctuary stone.
  *  - `white`       : Framed pale Moonstone portal slabs with a centered HDR-emissive
  *                    emerald diamond rune glyph (tuned so only the rune blooms cleanly).
  *  - `vine`        : Layered hanging forest ivy fronds with stems & tapered sunlit leaves.
@@ -194,8 +200,10 @@ export class TextureFactory {
   }
 
   _buildAllMaterials() {
-    this._materials.set('floor', this._createBeveledFlagstoneMaterial());
-    this._materials.set('dark', this._createCourtyardMasonryMaterial(false));
+    this._materials.set('floor', this._createSanctuaryFloorMaterial());
+    this._materials.set('floorMedallion', this._createFloorMedallionMaterial());
+    this._materials.set('dark', this._createAshlarMaterial(false));
+    this._materials.set('sanctuaryWall', this._createSanctuaryWallMaterial());
     this._materials.set('baseboard', this._createBaseboardMaterial());
     this._materials.set('pillarStone', this._createPillarStoneMaterial());
     this._materials.set('white', this._createMoonstonePortalMaterial());
@@ -206,7 +214,7 @@ export class TextureFactory {
     this._materials.set('vine', this._createHangingVineMaterial());
     this._materials.set('glass', this._createCrystalGlassMaterial());
     this._materials.set('acid', this._createAcidMireMaterial());
-    this._materials.set('cavernRock', this._createCourtyardMasonryMaterial(true));
+    this._materials.set('cavernRock', this._createAshlarMaterial(true));
     this._materials.set('cavernCrystal', this._createCavernCrystalMaterial());
     this._materials.set('bark', this._createAncientBarkMaterial());
     this._materials.set('canopy', this._createCanopyFoliageMaterial(false));
@@ -219,6 +227,10 @@ export class TextureFactory {
     this._materials.set('twilightRay', this._createVolumetricRayMaterial(true));
     this._materials.set('forestGround', this._createForestGroundMaterial());
     this._materials.set('cube', this._createRunicRelicStoneMaterial());
+    this._materials.set('torchFlame', this._createTorchFlameMaterial());
+    // Decorative-only buckets (door archways, sconces): same look, never collider-backed
+    this._materials.set('archStone', this._materials.get('dark'));
+    this._materials.set('archBronze', this._materials.get('trimMetal'));
     // Keys requested by WorldStreamer / ArcaneMechanics that previously fell back to 'dark'
     // masonry (stone birds, stone prisms, stone leaves...).
     this._materials.set('platform', this._createShuttleDeckMaterial());
@@ -335,339 +347,64 @@ export class TextureFactory {
   }
 
   // ===========================================================================
-  // 1. BEVELED FLAGSTONE FLOORS (Deep Mortar + Subtle Tone Shifts + Organic Moss)
+  // 1-2. SANCTUARY FLOOR TILE, WALL PANEL & ASHLAR (see SanctuarySurfaces.js)
   // ===========================================================================
-  _createBeveledFlagstoneMaterial() {
-    const size = 512;
-    const colorC = makeCanvas(size);
-    const bumpC = makeCanvas(size);
-    const roughC = makeCanvas(size);
+  _surfaceMaterial(painted, { normalScale = 1.0, envMapIntensity = 1.0, extra = {} } = {}) {
+    const mask = this._registerTexture(painted.mask, { colorSpace: THREE.NoColorSpace });
+    const mat = new THREE.MeshStandardMaterial({
+      map: this._registerTexture(painted.color, { colorSpace: THREE.SRGBColorSpace }),
+      normalMap: this._registerTexture(painted.normal, { colorSpace: THREE.NoColorSpace }),
+      normalScale: new THREE.Vector2(normalScale, normalScale),
+      roughnessMap: mask,
+      metalnessMap: mask,
+      roughness: 1.0,
+      metalness: 1.0,
+      envMapIntensity,
+      ...extra,
+    });
+    return mat;
+  }
 
-    const cCtx = colorC.getContext('2d');
-    const bCtx = bumpC.getContext('2d');
-    const rCtx = roughC.getContext('2d');
+  /** 4 m x 4 m weathered flagstone slab with the inlaid bronze octagonal rune lattice. */
+  _createSanctuaryFloorMaterial() {
+    return this._surfaceMaterial(paintSanctuaryFloor(1024), { normalScale: 1.1 });
+  }
 
-    const rand = createSeededRandom(104729);
-    const grain = createTileNoise(24, 1991);
-    const mossNoise = createTileNoise(12, 7717);
-
-    // Deep dark recessed mortar bed
-    cCtx.fillStyle = '#1b231e';
-    cCtx.fillRect(0, 0, size, size);
-    bCtx.fillStyle = '#141414';
-    bCtx.fillRect(0, 0, size, size);
-    rCtx.fillStyle = '#ebebe8';
-    rCtx.fillRect(0, 0, size, size);
-
-    // Staggered flagstone rows (4 courses with varied slab widths for hand-cut look)
-    const rows = 4;
-    const rowH = size / rows;
-    const mortar = 9;
-    const rowPatterns = [
-      [0.34, 0.28, 0.38],
-      [0.26, 0.40, 0.34],
-      [0.38, 0.30, 0.32],
-      [0.30, 0.34, 0.36],
-    ];
-    // Warm-grey and muted sage stone palette
-    const stonePalette = [
-      [112, 118, 108],
-      [102, 111, 102],
-      [121, 123, 111],
-      [96, 107, 99],
-      [116, 114, 103],
-    ];
-
-    const seamCenters = [];
-
-    for (let r = 0; r < rows; r++) {
-      const widths = rowPatterns[r];
-      const y0 = r * rowH + mortar * 0.5;
-      const h = rowH - mortar;
-      let xCursor = (r % 2 === 1 ? -size * 0.14 : 0);
-
-      for (let pass = 0; pass < 2; pass++) {
-        let localX = xCursor + (pass === 1 ? size : 0);
-        for (let k = 0; k < widths.length; k++) {
-          const wFull = widths[k] * size;
-          const x0 = localX + mortar * 0.5;
-          const w = wFull - mortar;
-          localX += wFull;
-
-          if (x0 + w < 0 || x0 > size) continue;
-
-          const base = stonePalette[(r * 3 + k) % stonePalette.length];
-          const jitter = Math.floor((rand() - 0.5) * 14);
-          const cr = Math.max(55, Math.min(155, base[0] + jitter));
-          const cg = Math.max(60, Math.min(160, base[1] + jitter));
-          const cb = Math.max(54, Math.min(150, base[2] + jitter));
-
-          // Soft chamfered stone slab fill
-          const rad = 7;
-          const drawRoundedSlab = (ctx, inset) => {
-            const ix = x0 + inset;
-            const iy = y0 + inset;
-            const iw = Math.max(4, w - inset * 2);
-            const ih = Math.max(4, h - inset * 2);
-            const rr = Math.max(2, rad - inset * 0.4);
-            ctx.beginPath();
-            ctx.moveTo(ix + rr, iy);
-            ctx.lineTo(ix + iw - rr, iy);
-            ctx.quadraticCurveTo(ix + iw, iy, ix + iw, iy + rr);
-            ctx.lineTo(ix + iw, iy + ih - rr);
-            ctx.quadraticCurveTo(ix + iw, iy + ih, ix + iw - rr, iy + ih);
-            ctx.lineTo(ix + rr, iy + ih);
-            ctx.quadraticCurveTo(ix, iy + ih, ix, iy + ih - rr);
-            ctx.lineTo(ix, iy + rr);
-            ctx.quadraticCurveTo(ix, iy, ix + rr, iy);
-            ctx.closePath();
-          };
-
-          // Color: outer dark bevel -> inner lit warm-sage stone face
-          drawRoundedSlab(cCtx, 0);
-          cCtx.fillStyle = `rgb(${Math.floor(cr * 0.66)},${Math.floor(cg * 0.68)},${Math.floor(cb * 0.65)})`;
-          cCtx.fill();
-
-          drawRoundedSlab(cCtx, 4);
-          const grad = cCtx.createLinearGradient(x0, y0, x0, y0 + h);
-          grad.addColorStop(0, `rgb(${Math.min(200, cr + 16)},${Math.min(200, cg + 16)},${Math.min(195, cb + 13)})`);
-          grad.addColorStop(0.55, `rgb(${cr},${cg},${cb})`);
-          grad.addColorStop(1, `rgb(${Math.max(40, cr - 14)},${Math.max(44, cg - 13)},${Math.max(40, cb - 14)})`);
-          cCtx.fillStyle = grad;
-          cCtx.fill();
-
-          // Crisp sunlit top-left bevel catch-light
-          cCtx.strokeStyle = 'rgba(225, 232, 212, 0.22)';
-          cCtx.lineWidth = 2;
-          cCtx.beginPath();
-          cCtx.moveTo(x0 + 6, y0 + h - 8);
-          cCtx.lineTo(x0 + 6, y0 + 6);
-          cCtx.lineTo(x0 + w - 8, y0 + 6);
-          cCtx.stroke();
-
-          // Bump: deep mortar -> chamfered bevel -> flat raised plateau
-          drawRoundedSlab(bCtx, 0);
-          bCtx.fillStyle = '#707070';
-          bCtx.fill();
-          drawRoundedSlab(bCtx, 5);
-          bCtx.fillStyle = '#cfcfcf';
-          bCtx.fill();
-
-          // Roughness: stone face smoother than mortar, slightly weathered
-          drawRoundedSlab(rCtx, 3);
-          const rv = 175 + Math.floor(rand() * 30);
-          rCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
-          rCtx.fill();
-
-          // Subtle fine hairline crack on ~50% of flagstones
-          if (rand() < 0.55) {
-            const cx = x0 + w * (0.2 + rand() * 0.6);
-            const cy = y0 + h * (0.15 + rand() * 0.3);
-            cCtx.strokeStyle = 'rgba(24, 32, 26, 0.52)';
-            cCtx.lineWidth = 1.4;
-            bCtx.strokeStyle = '#323232';
-            bCtx.lineWidth = 2.0;
-
-            const pts = [[cx, cy]];
-            let px = cx;
-            let py = cy;
-            for (let s = 0; s < 3; s++) {
-              px += (rand() - 0.5) * 28;
-              py += 14 + rand() * 20;
-              pts.push([px, py]);
-            }
-            for (const targetCtx of [cCtx, bCtx]) {
-              targetCtx.beginPath();
-              targetCtx.moveTo(pts[0][0], pts[0][1]);
-              for (let s = 1; s < pts.length; s++) targetCtx.lineTo(pts[s][0], pts[s][1]);
-              targetCtx.stroke();
-            }
-          }
-
-          // Collect mortar corner/edge anchors for organic moss clusters
-          seamCenters.push([x0, y0]);
-          seamCenters.push([x0 + w * 0.5, y0]);
-        }
-      }
-    }
-
-    // Painterly micro-grain across stone faces (seamless tileable)
-    const img = cCtx.getImageData(0, 0, size, size);
-    const bImg = bCtx.getImageData(0, 0, size, size);
-    const d = img.data;
-    const bd = bImg.data;
-    for (let y = 0; y < size; y++) {
-      const v = y / size;
-      for (let x = 0; x < size; x++) {
-        const u = x / size;
-        const n = (grain(u, v) - 0.5) * 22;
-        const idx = (y * size + x) * 4;
-        d[idx] = Math.max(0, Math.min(255, d[idx] + n));
-        d[idx + 1] = Math.max(0, Math.min(255, d[idx + 1] + n));
-        d[idx + 2] = Math.max(0, Math.min(255, d[idx + 2] + n * 0.9));
-        const bn = (grain(u, v) - 0.5) * 26;
-        const bv = Math.max(0, Math.min(255, bd[idx] + bn));
-        bd[idx] = bd[idx + 1] = bd[idx + 2] = bv;
-      }
-    }
-    cCtx.putImageData(img, 0, 0);
-    bCtx.putImageData(bImg, 0, 0);
-
-    // Organic vibrant moss patches clustering naturally along mortar seams & tile corners
-    for (let i = 0; i < seamCenters.length; i++) {
-      const [sx, sy] = seamCenters[i];
-      const u = ((sx % size) + size) % size / size;
-      const v = ((sy % size) + size) % size / size;
-      if (mossNoise(u, v) < 0.42) continue;
-
-      const clusterBlobs = 6 + Math.floor(rand() * 7);
-      for (let b = 0; b < clusterBlobs; b++) {
-        const bx = sx + (rand() - 0.5) * 46;
-        const by = sy + (rand() - 0.5) * 26;
-        const rad = 8 + rand() * 18;
-
-        for (const ox of [-size, 0, size]) {
-          for (const oy of [-size, 0, size]) {
-            const px = bx + ox;
-            const py = by + oy;
-            if (px < -rad || px > size + rad || py < -rad || py > size + rad) continue;
-
-            const mg = cCtx.createRadialGradient(px, py, rad * 0.12, px, py, rad);
-            mg.addColorStop(0, 'rgba(72, 128, 56, 0.88)');
-            mg.addColorStop(0.55, 'rgba(54, 102, 44, 0.65)');
-            mg.addColorStop(1, 'rgba(42, 78, 36, 0)');
-            cCtx.fillStyle = mg;
-            cCtx.beginPath();
-            cCtx.arc(px, py, rad, 0, Math.PI * 2);
-            cCtx.fill();
-
-            // Soft raised moss puff in bump + matte velvet in roughness
-            const bg = bCtx.createRadialGradient(px, py, 1, px, py, rad * 0.85);
-            bg.addColorStop(0, 'rgba(218, 218, 218, 0.55)');
-            bg.addColorStop(1, 'rgba(180, 180, 180, 0)');
-            bCtx.fillStyle = bg;
-            bCtx.beginPath();
-            bCtx.arc(px, py, rad * 0.85, 0, Math.PI * 2);
-            bCtx.fill();
-
-            rCtx.fillStyle = 'rgba(244, 244, 244, 0.55)';
-            rCtx.beginPath();
-            rCtx.arc(px, py, rad * 0.72, 0, Math.PI * 2);
-            rCtx.fill();
-          }
-        }
-      }
-    }
-
+  /** Bronze centre medallion decal laid on a room's central floor tile. */
+  _createFloorMedallionMaterial() {
+    const painted = paintSanctuaryMedallion(512);
+    const tex = (c, cs) => this._registerTexture(c, { colorSpace: cs, repeat: false });
+    const mask = tex(painted.mask, THREE.NoColorSpace);
     return new THREE.MeshStandardMaterial({
-      map: this._registerTexture(colorC, { colorSpace: THREE.SRGBColorSpace }),
-      bumpMap: this._registerTexture(bumpC, { colorSpace: THREE.NoColorSpace }),
-      bumpScale: 0.065,
-      roughnessMap: this._registerTexture(roughC, { colorSpace: THREE.NoColorSpace }),
-      roughness: 0.92,
-      metalness: 0.04,
+      map: tex(painted.color, THREE.SRGBColorSpace),
+      normalMap: tex(painted.normal, THREE.NoColorSpace),
+      roughnessMap: mask,
+      metalnessMap: mask,
+      roughness: 1.0,
+      metalness: 1.0,
+      alphaTest: 0.5,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
   }
 
-  // ===========================================================================
-  // 2. STAGGERED COURTYARD MASONRY WALLS (Dark Crevices + Cavern Variant)
-  // ===========================================================================
-  _createCourtyardMasonryMaterial(isCavern = false) {
-    const size = 512;
-    const colorC = makeCanvas(size);
-    const bumpC = makeCanvas(size);
-    const roughC = makeCanvas(size);
+  /** 4 m wide pilastered wall panel (two 6 m storeys) for room shells and divider walls. */
+  _createSanctuaryWallMaterial() {
+    return this._surfaceMaterial(paintSanctuaryWall(640), { normalScale: 1.0 });
+  }
 
-    const cCtx = colorC.getContext('2d');
-    const bCtx = bumpC.getContext('2d');
-    const rCtx = roughC.getContext('2d');
+  /** Weathered ashlar blocks for stairs, plinths and puzzle masonry (outdoor + cavern). */
+  _createAshlarMaterial(isCavern = false) {
+    return this._surfaceMaterial(paintAshlarBlocks(512, 2.8, isCavern), { normalScale: 1.0 });
+  }
 
-    const rand = createSeededRandom(isCavern ? 99271 : 55103);
-    const grain = createTileNoise(24, isCavern ? 881 : 409);
-
-    cCtx.fillStyle = isCavern ? '#141a20' : '#18211b';
-    cCtx.fillRect(0, 0, size, size);
-    bCtx.fillStyle = '#121212';
-    bCtx.fillRect(0, 0, size, size);
-    rCtx.fillStyle = '#f0f0f0';
-    rCtx.fillRect(0, 0, size, size);
-
-    const rows = 8;
-    const cols = 4;
-    const rowH = size / rows;
-    const colW = size / cols;
-    const seam = 6;
-
-    for (let r = 0; r < rows; r++) {
-      const offset = (r % 2) * (colW * 0.5);
-      for (let c = -1; c <= cols; c++) {
-        const x = c * colW + offset + seam * 0.5;
-        const y = r * rowH + seam * 0.5;
-        const w = colW - seam;
-        const h = rowH - seam;
-        if (x + w < 0 || x > size) continue;
-
-        const shade = (rand() - 0.5) * 20;
-        const br = isCavern ? 62 + shade : 74 + shade;
-        const bg = isCavern ? 70 + shade : 86 + shade;
-        const bb = isCavern ? 78 + shade : 76 + shade;
-
-        const grad = cCtx.createLinearGradient(x, y, x, y + h);
-        grad.addColorStop(0, `rgb(${Math.min(180, br + 16)},${Math.min(185, bg + 16)},${Math.min(180, bb + 14)})`);
-        grad.addColorStop(0.55, `rgb(${Math.floor(br)},${Math.floor(bg)},${Math.floor(bb)})`);
-        grad.addColorStop(1, `rgb(${Math.max(24, br - 16)},${Math.max(28, bg - 16)},${Math.max(24, bb - 16)})`);
-        cCtx.fillStyle = grad;
-        cCtx.fillRect(x, y, w, h);
-
-        // Chiseled upper rim highlight + recessed underside shadow
-        cCtx.fillStyle = 'rgba(220, 232, 214, 0.14)';
-        cCtx.fillRect(x + 2, y + 2, w - 4, 3);
-        cCtx.fillStyle = 'rgba(10, 16, 12, 0.34)';
-        cCtx.fillRect(x + 2, y + h - 4, w - 4, 3);
-
-        // Occasional subtle moss/lichen smear in horizontal crevices (outdoor only)
-        if (!isCavern && rand() < 0.28) {
-          const mg = cCtx.createRadialGradient(x + w * rand(), y, 2, x + w * 0.5, y + 6, 28);
-          mg.addColorStop(0, 'rgba(62, 114, 52, 0.62)');
-          mg.addColorStop(1, 'rgba(42, 78, 38, 0)');
-          cCtx.fillStyle = mg;
-          cCtx.fillRect(x, y, w, h * 0.55);
-        }
-
-        // Bump block elevation
-        const bv = 178 + Math.floor(rand() * 38);
-        bCtx.fillStyle = `rgb(${bv},${bv},${bv})`;
-        bCtx.fillRect(x + 2, y + 2, w - 4, h - 4);
-
-        const rv = 188 + Math.floor(rand() * 34);
-        rCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
-        rCtx.fillRect(x + 1, y + 1, w - 2, h - 2);
-      }
-    }
-
-    // Tileable chisel micro-grain
-    const img = cCtx.getImageData(0, 0, size, size);
-    const d = img.data;
-    for (let y = 0; y < size; y++) {
-      const v = y / size;
-      for (let x = 0; x < size; x++) {
-        const u = x / size;
-        const n = (grain(u, v) - 0.5) * 20;
-        const idx = (y * size + x) * 4;
-        d[idx] = Math.max(0, Math.min(255, d[idx] + n));
-        d[idx + 1] = Math.max(0, Math.min(255, d[idx + 1] + n));
-        d[idx + 2] = Math.max(0, Math.min(255, d[idx + 2] + n));
-      }
-    }
-    cCtx.putImageData(img, 0, 0);
-
-    return new THREE.MeshStandardMaterial({
-      map: this._registerTexture(colorC, { colorSpace: THREE.SRGBColorSpace }),
-      bumpMap: this._registerTexture(bumpC, { colorSpace: THREE.NoColorSpace }),
-      bumpScale: 0.055,
-      roughnessMap: this._registerTexture(roughC, { colorSpace: THREE.NoColorSpace }),
-      roughness: 0.9,
-      metalness: isCavern ? 0.12 : 0.06,
+  /** Torch flames on the wall sconces: unlit, bright enough to catch the bloom pass. */
+  _createTorchFlameMaterial() {
+    return new THREE.MeshBasicMaterial({
+      color: new THREE.Color(1, 1, 1).multiplyScalar(2.0),
+      vertexColors: true,
+      toneMapped: false,
     });
   }
 
@@ -924,10 +661,10 @@ export class TextureFactory {
     const c = makeCanvas(size);
     const ctx = c.getContext('2d');
     const grad = ctx.createLinearGradient(0, 0, 0, size);
-    grad.addColorStop(0, '#4f5d52');
-    grad.addColorStop(0.18, '#38453b');
-    grad.addColorStop(0.85, '#2b362e');
-    grad.addColorStop(1, '#1c241f');
+    grad.addColorStop(0, '#7a776d');
+    grad.addColorStop(0.18, '#5d5a52');
+    grad.addColorStop(0.85, '#4a4842');
+    grad.addColorStop(1, '#2e2c28');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, size, size);
 
@@ -950,7 +687,7 @@ export class TextureFactory {
     const ctx = c.getContext('2d');
     const bCtx = b.getContext('2d');
 
-    ctx.fillStyle = '#536056';
+    ctx.fillStyle = '#6e6c64';
     ctx.fillRect(0, 0, size, size);
     bCtx.fillStyle = '#909090';
     bCtx.fillRect(0, 0, size, size);
@@ -961,11 +698,11 @@ export class TextureFactory {
     for (let i = 0; i < flutes; i++) {
       const x = i * fw;
       const g = ctx.createLinearGradient(x, 0, x + fw, 0);
-      g.addColorStop(0, '#3a463d');
-      g.addColorStop(0.25, '#627064');
-      g.addColorStop(0.5, '#4c594f');
-      g.addColorStop(0.8, '#69776a');
-      g.addColorStop(1, '#3a463d');
+      g.addColorStop(0, '#4a4842');
+      g.addColorStop(0.25, '#827f74');
+      g.addColorStop(0.5, '#625f57');
+      g.addColorStop(0.8, '#8a877c');
+      g.addColorStop(1, '#4a4842');
       ctx.fillStyle = g;
       ctx.fillRect(x, 0, fw, size);
 
@@ -1012,6 +749,22 @@ export class TextureFactory {
           ? 'rgba(214, 186, 122, 0.16)'
           : 'rgba(130, 114, 78, 0.14)';
       ctx.fillRect(0, y, size, 1 + rand() * 4);
+    }
+
+    // Aged verdigris blooms to match the sanctuary floor and wall inlays
+    for (let i = 0; i < 26; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      const r = 8 + rand() * 30;
+      for (const ox of [-size, 0, size]) {
+        for (const oy of [-size, 0, size]) {
+          const g = ctx.createRadialGradient(x + ox, y + oy, 0, x + ox, y + oy, r);
+          g.addColorStop(0, isBrightBracket ? 'rgba(84, 156, 132, 0.45)' : 'rgba(72, 140, 118, 0.55)');
+          g.addColorStop(1, 'rgba(72, 140, 118, 0)');
+          ctx.fillStyle = g;
+          ctx.fillRect(x + ox - r, y + oy - r, r * 2, r * 2);
+        }
+      }
     }
 
     return new THREE.MeshStandardMaterial({
