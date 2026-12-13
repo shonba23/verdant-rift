@@ -1,0 +1,14 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./node_modules/**)",
+      "Read(./dist/**)",
+      "Read(./release/**)",
+      "Read(./package-lock.json)",
+      "Read(./public/assets/**/*.glb)",
+      "Read(./public/assets/**/*.mp3)",
+      "Read(./site/media/**)",
+      "Read(./build/**)"
+    ]
+  }
+}
