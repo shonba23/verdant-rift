@@ -266,10 +266,41 @@ function printGraphicsReport(engine) {
   return report;
 }
 
+/**
+ * @returns {boolean} true when the browser can create a WebGL2 context.
+ */
+function hasWebGL2() {
+  try {
+    const canvas = document.createElement('canvas');
+    return !!(window.WebGL2RenderingContext && canvas.getContext('webgl2'));
+  } catch {
+    return false;
+  }
+}
+
+/** Shows a full-screen message when the game cannot start (no WebGL2). */
+function showNoWebGLNotice() {
+  const box = document.createElement('div');
+  box.setAttribute('role', 'alert');
+  box.style.cssText = 'position:fixed;inset:0;z-index:99999;display:flex;align-items:center;justify-content:center;background:#07110c;color:#e8f2ea;font:16px/1.6 Inter,system-ui,sans-serif;text-align:center;padding:24px';
+  box.innerHTML = '<div style="max-width:560px"><h1 style="font-family:Cinzel,serif;letter-spacing:.2em;margin:0 0 16px">VERDANT RIFT</h1>'
+    + '<p>This browser cannot start the game because WebGL 2 is turned off or not supported.</p>'
+    + '<p>Try a current desktop Chrome, Edge or Firefox with hardware acceleration turned on, '
+    + 'or download the Windows version from the '
+    + '<a style="color:#8fe3a8" href="https://github.com/shonba23/verdant-rift/releases">Releases page</a>.</p></div>';
+  document.body.appendChild(box);
+}
+
 // =============================================================================
 // APPLICATION BOOTSTRAP
 // =============================================================================
 window.addEventListener('DOMContentLoaded', () => {
+  // Three.js r164 needs WebGL2. Without it, explain why instead of a dead menu.
+  if (!hasWebGL2()) {
+    showNoWebGLNotice();
+    return;
+  }
+
   // Install the 0%-GPU RAF Suspension Gate strictly BEFORE GameEngine starts its loop
   SanctuaryPolishController.installRafGate();
 
