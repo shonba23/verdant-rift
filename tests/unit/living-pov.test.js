@@ -157,3 +157,45 @@ describe('Rift Warden body', () => {
     expect(world._footGlyphs.pool.some((g) => g.mesh.visible)).toBe(false);
   });
 });
+
+describe('gauntlet signature moves', () => {
+  it('every action plays its own move, and the hand settles back to its pose', async () => {
+    const { HAND_MOVES } = await import('../../js/player/RiftHand.js');
+    const hand = new RiftHand(16 / 9);
+    const st = { speed: 0, grounded: true };
+    const actions = [
+      ['castPrimary', () => hand.triggerCast('green')],
+      ['castSecondary', () => hand.triggerCast('yellow')],
+      ['fizzle', () => hand.triggerFizzle()],
+      ['grab', () => hand.triggerGrab()],
+      ['release', () => hand.triggerRelease()],
+      ['jump', () => hand.triggerJump()],
+      ['land', () => hand.triggerLand(1)],
+      ['interact', () => hand.triggerInteractPulse()],
+      ['prismStep', () => hand.triggerPrismRotate(1, true)],
+      ['transit', () => hand.triggerTransit('green')],
+      ['damage', () => hand.triggerDamage()],
+      ['bloomStrike', () => hand.triggerBloomStrike()],
+    ];
+    const keys = new Set();
+    for (const [name, fire] of actions) {
+      fire();
+      expect(hand.lastMove).toBe(name);
+      expect(HAND_MOVES[name]).toBeTruthy();
+      keys.add(JSON.stringify(HAND_MOVES[name].keys));
+      for (let i = 0; i < 90; i++) hand.update(1 / 60, st);
+      expect(hand._moves.filter((m) => !m.name.startsWith('idle'))).toHaveLength(0);
+    }
+    expect(keys.size).toBe(actions.length); // no two actions share a move
+  });
+
+  it('standing still cycles through different idle fidgets', () => {
+    const hand = new RiftHand(16 / 9);
+    const seen = [];
+    for (let i = 0; i < 60 * 30; i++) {
+      hand.update(1 / 60, { speed: 0, grounded: true });
+      if (hand.lastMove && seen[seen.length - 1] !== hand.lastMove) seen.push(hand.lastMove);
+    }
+    expect(new Set(seen).size).toBe(3);
+  });
+});
