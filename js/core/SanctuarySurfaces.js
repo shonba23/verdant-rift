@@ -1451,11 +1451,11 @@ export function paintClearWater(floorColor, rippleSize = 256) {
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
       const i = (y * W + x) * 4;
-      // Light absorbed by 0.25 m of clear water: reds fade first, a little teal scatter added
-      const d = 0.9 + depth(x / W, y / H) * 0.2;
-      out.data[i] = (src.data[i] * 0.5 + 8) * d;
-      out.data[i + 1] = (src.data[i + 1] * 0.74 + 26) * d;
-      out.data[i + 2] = (src.data[i + 2] * 0.8 + 34) * d;
+            const d = 0.9 + depth(x / W, y / H) * 0.2;
+      // Green sanctuary water: blues and reds absorbed, a mossy green scatter added
+      out.data[i] = (src.data[i] * 0.42 + 6) * d;
+      out.data[i + 1] = (src.data[i + 1] * 0.72 + 30) * d;
+      out.data[i + 2] = (src.data[i + 2] * 0.5 + 14) * d;
       out.data[i + 3] = 255;
     }
   }

@@ -906,7 +906,7 @@ export class TextureFactory {
       normalScale: new THREE.Vector2(0.35, 0.35),
       roughness: 0.06,
       metalness: 0.0,
-      emissive: new THREE.Color(0xbff6ff),
+      emissive: new THREE.Color(0xd2ffc8),
       emissiveIntensity: 0.34,
     });
     const waterTime = this._waterTime;
