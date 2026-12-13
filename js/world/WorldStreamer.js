@@ -211,6 +211,13 @@ export class WorldStreamer {
     if (this._echoAvatar) this._echoAvatar.setGauntletModel(glbRoot);
   }
 
+  /** Dresses the echo and the first-person body in the sculpted Rift Warden (makeClone() -> GLB root). */
+  setPlayerBodyModel(makeClone) {
+    if (typeof makeClone !== 'function') return;
+    if (this._echoAvatar) this._echoAvatar.setBodyModel(makeClone());
+    if (this._fpAvatar) this._fpAvatar.setBodyModel(makeClone());
+  }
+
   syncPlayerEcho(visible, time = 0, live = true) {
     if (!this._echoAvatar) return;
     const dt = this._echoLastTime === null ? 0 : Math.max(0, Math.min(0.1, time - this._echoLastTime));
@@ -240,7 +247,8 @@ export class WorldStreamer {
 
     this._fpAvatar.group.visible = fpVisible;
     if (fpVisible) {
-      anim.offsetBack = 0.1;
+      // The sculpted body (cut at the shoulders) stands just behind the eye: a glance down finds chest, belt and boots
+      anim.offsetBack = this._fpAvatar._bodyModel ? 0.28 : 0.1;
       this._fpAvatar.update(dt, P.position, P.yaw, anim);
     }
 
