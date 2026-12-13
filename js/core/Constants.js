@@ -32,8 +32,11 @@ export const PHYSICS = Object.freeze({
   MAX_DT: 0.05,
 });
 
+// `bloom` turns on the HDR post-process stack (bloom + warm grade + vignette). shon prefers the
+// neutral, clean lighting of the direct render path, so the shipped High preset keeps it off while
+// still getting full shadows, rift lights, particles and the sharpest rifts.
 export const QUALITY_PRESETS = Object.freeze({
-  high: { maxDpr: 1.5, shadows: true, particleScale: 1.0, riftLights: true, portalRes: 768, bloom: true },
+  high: { maxDpr: 1.5, shadows: true, particleScale: 1.0, riftLights: true, portalRes: 768, bloom: false },
   medium: { maxDpr: 1.2, shadows: true, particleScale: 0.65, riftLights: true, portalRes: 512, bloom: true },
   performance: { maxDpr: 1.0, shadows: false, particleScale: 0.35, riftLights: false, portalRes: 256, bloom: false },
 });
@@ -435,4 +438,4 @@ export const VOICE_SCRIPT = Object.freeze({
   err_bloom_death: { text: 'Stalker Blooms strike only what moves. Hold completely still beneath their amber beam.', duration: 5.4 },
   err_veil: { text: 'The Purge Veil dispels rifts and returns Relics to their plinth. Cast around or through it.', duration: 5.2 },
   ...Object.fromEntries(LORE_ECHOES.map((e) => [e.lineId, { text: e.text, duration: 8.6 }])),
-});
+});
