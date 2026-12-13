@@ -12,7 +12,7 @@ process.on('exit', stopSrv);
 await new Promise(r => setTimeout(r, 2500));
 const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
 const page = await browser.newPage({ viewport: { width: 480, height: 270 } });
-await page.addInitScript(() => { localStorage.setItem('verdant_rift_quality', 'performance'); localStorage.setItem('verdant_rift_bloom_enabled', '0'); localStorage.setItem('verdant_rift_portal_res', '256'); });
+await page.addInitScript(() => { localStorage.setItem('verdant_rift_test_mode', '1'); localStorage.setItem('verdant_rift_quality', 'performance'); localStorage.setItem('verdant_rift_bloom_enabled', '0'); localStorage.setItem('verdant_rift_portal_res', '256'); });
 const errors = [];
 page.on('pageerror', e => errors.push('PAGEERROR: ' + (e.stack || e.message).split('\n').slice(0, 4).join(' | ')));
 page.on('console', m => { const t = m.text(); if (m.type() === 'error' || (m.type() === 'warning' && !t.includes('GPU stall'))) errors.push(m.type() + ': ' + t.slice(0, 300)); if (t.startsWith('[bot]')) console.log(t); });

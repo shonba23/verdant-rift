@@ -15,7 +15,7 @@ export async function open({ width = 1280, height = 720, quality = 'high' } = {}
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required'] });
   const page = await browser.newPage({ viewport: { width, height } });
   await page.addInitScript((q) => {
-    localStorage.setItem('verdant_rift_quality', q);
+    localStorage.setItem('verdant_rift_test_mode', '1'); localStorage.setItem('verdant_rift_quality', q);
     let vt = 0, live = true; const t0 = Date.now();
     const rNow = performance.now.bind(performance), rDate = Date.now, rST = setTimeout, rCT = clearTimeout;
     performance.now = () => live ? rNow() : vt;
