@@ -31,10 +31,15 @@ jobs:
         run: npm test
       - name: Build
         run: npm run build
+      - name: Assemble site (landing page at the root, game at /play)
+        run: |
+          mkdir -p _site/play
+          cp -r site/. _site/
+          cp -r dist/. _site/play/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: dist
+          path: _site
 
   deploy:
     needs: build

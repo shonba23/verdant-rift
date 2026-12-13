@@ -1,0 +1,171 @@
+{
+ "_doc": "Trailer timeline for tools/trailer/edit.py. Times in seconds; frames at 30 fps.",
+ "music_gain": 2.6,
+ "voice_gain": 1.5,
+ "sfx_gain": 0.8,
+ "segments": [
+  {
+   "src": "sylva",
+   "mark": "open",
+   "len": 7.9,
+   "cards": [
+    {
+     "card": "sub_intro1",
+     "at": 0.15,
+     "until": 4.1
+    },
+    {
+     "card": "sub_intro2",
+     "at": 4.35,
+     "until": 7.8
+    }
+   ],
+   "voice": [
+    {
+     "clip": "intro_01"
+    },
+    {
+     "clip": "intro_02"
+    }
+   ]
+  },
+  {
+   "src": "sylva",
+   "mark": "awaken",
+   "len": 4.8,
+   "cards": [
+    {
+     "card": "sub_intro3",
+     "at": 0.1,
+     "until": 4.6
+    }
+   ],
+   "voice": [
+    {
+     "clip": "intro_03"
+    }
+   ]
+  },
+  {
+   "src": "z11",
+   "frame": 0,
+   "len": 2.6,
+   "dim": [
+    0,
+    2.6
+   ],
+   "sfx": false,
+   "cards": [
+    {
+     "card": "title",
+     "at": 0.1,
+     "until": 2.6
+    }
+   ],
+   "cues": [
+    {
+     "at": 0.0,
+     "cue": "playIntroTitleReveal"
+    }
+   ]
+  },
+  {
+   "src": "z0",
+   "frame": 0,
+   "len": 3.2,
+   "cards": [
+    {
+     "card": "cap_rifts",
+     "at": 0.15,
+     "until": 3.15
+    }
+   ]
+  },
+  {
+   "src": "z1",
+   "frame": 0,
+   "len": 3.7,
+   "cards": [
+    {
+     "card": "cap_fling",
+     "at": 0.3,
+     "until": 3.6
+    }
+   ]
+  },
+  {
+   "src": "z11",
+   "frame": 80,
+   "len": 7.2,
+   "cards": [
+    {
+     "card": "sub_chronos",
+     "at": 0.95,
+     "until": 7.15
+    }
+   ],
+   "voice": [
+    {
+     "clip": "react_chronos_first"
+    }
+   ]
+  },
+  {
+   "src": "montage",
+   "mark": "zone9",
+   "offset": 0.2,
+   "len": 2.1,
+   "cards": [
+    {
+     "card": "cap_world",
+     "at": 0.2,
+     "until": 3.8
+    }
+   ]
+  },
+  {
+   "src": "montage",
+   "mark": "zone11",
+   "offset": 0.2,
+   "len": 2.1
+  },
+  {
+   "src": "montage",
+   "mark": "zone13",
+   "offset": 0.2,
+   "len": 2.1
+  },
+  {
+   "src": "montage",
+   "mark": "zone15",
+   "offset": 0.2,
+   "len": 2.1
+  },
+  {
+   "src": "close",
+   "mark": "close",
+   "len": 6.6,
+   "cards": [
+    {
+     "card": "sub_outro",
+     "at": 0.1,
+     "until": 6.4
+    }
+   ],
+   "voice": [
+    {
+     "clip": "outro_03"
+    }
+   ]
+  }
+ ],
+ "end_card": {
+  "len": 5.0,
+  "cues": [
+   {
+    "at": 0.0,
+    "sfx": "great_seal"
+   }
+  ]
+ }
+}

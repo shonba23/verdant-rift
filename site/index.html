@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Verdant Rift: a first-person puzzle game about folding space</title>
+  <meta name="description" content="Verdant Rift is a first-person puzzle expedition built from scratch in Three.js. Weave paired rifts, bend light and slow time through an overgrown sanctuary. Play it free in your browser.">
+  <meta property="og:title" content="Verdant Rift">
+  <meta property="og:description" content="A first-person puzzle game about folding space, built from scratch in Three.js. Play free in your browser.">
+  <meta property="og:image" content="media/poster.jpg">
+  <meta property="og:type" content="website">
+  <meta name="theme-color" content="#0d1611">
+  <link rel="icon" href="media/icon.png">
+  <link rel="preload" href="fonts/cinzel-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="hero">
+    <div class="hero-text">
+      <h1 class="wordmark">Verdant Rift</h1>
+      <p class="pitch">A first-person puzzle expedition through an overgrown sanctuary. Cast two rifts, step through folded space, bend sunlight and slow time to reach the Heartwood at the heart of the forest.</p>
+      <div class="actions">
+        <a class="btn btn-play" href="play/">Play in your browser</a>
+        <a class="btn btn-ghost" href="https://github.com/shonba23/verdant-rift/releases/latest">Download for Windows</a>
+      </div>
+      <p class="fineprint">Free. Runs in Chrome, Edge or Firefox on a desktop with a decent GPU.</p>
+    </div>
+    <a class="rift" href="#trailer" aria-label="Watch the trailer">
+      <video class="rift-video" src="media/trailer-loop.mp4" poster="media/poster.jpg" autoplay muted loop playsinline aria-hidden="true"></video>
+      <span class="rift-rim" aria-hidden="true"></span>
+      <span class="rift-cta">Watch the trailer</span>
+    </a>
+  </header>
+
+  <main>
+    <section id="trailer" class="trailer">
+      <h2>Trailer</h2>
+      <div class="frame">
+        <video controls preload="metadata" poster="media/poster.jpg" src="media/trailer.mp4">
+          <a href="media/trailer.mp4">Download the trailer (MP4)</a>
+        </video>
+      </div>
+      <p class="caption">Every shot is captured from the game itself, rendered frame by frame by the same capture tool that lives in the repo.</p>
+    </section>
+
+    <section class="about">
+      <div class="about-copy">
+        <h2>Walk through space, not around it</h2>
+        <p>Pale Moonstone takes rifts. Put an emerald rift on one wall and a solar rift on another, and the two become a doorway you can see and walk through. Momentum carries across the fold, so a long fall becomes a fling across a canyon.</p>
+        <p>Each chapter adds one idea and then makes it fight the others: Stalker Blooms that hunt anything that moves, Chronos Domes that slow everything but you, Resonance Prisms that split a sunbeam, and Aether Currents that carry you over the canopy. SYLVA, the ghost of an old wizard, talks you through it.</p>
+      </div>
+      <dl class="facts">
+        <div><dt>19</dt><dd>hand-built puzzle zones</dd></div>
+        <div><dt>8</dt><dd>chapters and a three-trial prologue</dd></div>
+        <div><dt>16</dt><dd>lore monoliths to find</dd></div>
+        <div><dt>51</dt><dd>voiced lines from SYLVA</dd></div>
+      </dl>
+    </section>
+
+    <section class="gallery" aria-label="Screenshots">
+      <h2>From the sanctuary</h2>
+      <div class="shots">
+        <figure class="s-wide"><img src="media/shots/portals.jpg" alt="A glowing rift on a moonstone wall, showing the room on the other side" loading="lazy"><figcaption>Seeing through a rift before stepping in</figcaption></figure>
+        <figure class="s-tall"><img src="media/shots/gauntlet.jpg" alt="SYLVA, a translucent ghost wizard with a glowing staff, beside the player's black and gold rift gauntlet" loading="lazy"><figcaption>SYLVA and the rift gauntlet</figcaption></figure>
+        <figure><img src="media/shots/grotto.jpg" alt="A dark crystal grotto crossed by a red sunbeam" loading="lazy"><figcaption>The Sunken Crystal Grottos</figcaption></figure>
+        <figure><img src="media/shots/observatory.jpg" alt="Inside a violet Chronos Dome in the twilight observatory, with SYLVA beside the player" loading="lazy"><figcaption>The Chronos Observatory</figcaption></figure>
+        <figure><img src="media/shots/canopy.jpg" alt="SYLVA in the sunlit hall of the Heartwood Crown" loading="lazy"><figcaption>Heart of the Canopy</figcaption></figure>
+      </div>
+    </section>
+
+    <section class="built">
+      <h2>What I built</h2>
+      <p class="lede">One developer, no engine. Everything below is in the repository and readable.</p>
+      <div class="cols">
+        <div>
+          <h3>Rendering</h3>
+          <ul>
+            <li>Live see-through portals: each rift renders the scene from its partner's point of view into a render target through an oblique-clipped virtual camera</li>
+            <li>Custom post-processing: HDR bloom, filmic grading, vignette and FXAA, with quality presets for weaker GPUs</li>
+            <li>Procedural textures: stone, moss, moonstone and foliage are painted in code at load time, so the game ships almost no image files</li>
+            <li>Streaming world that loads the next zone while you solve the current one</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Gameplay</h3>
+          <ul>
+            <li>Fixed 120 Hz physics with momentum preserved through rifts, carried relics and prisms</li>
+            <li>Stillness stealth against Stalker Blooms, time dilation in Chronos Domes, beam refraction and wind currents</li>
+            <li>A living-magic gauntlet that reacts to every cast, charge and grab</li>
+            <li>Wayshrine saves, rebindable keyboard and gamepad controls, comfort options</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Sound</h3>
+          <ul>
+            <li>A generative score: each biome has its own mode, drone and melody, written as code rather than audio files</li>
+            <li>SYLVA's voice synthesised with Kokoro and processed into an old ghost wizard, kept in sync with the on-screen text by a unit test</li>
+          </ul>
+        </div>
+        <div>
+          <h3>Tools</h3>
+          <ul>
+            <li>An AI playtester that loads each level in a headless browser and tries to solve it on its own</li>
+            <li>A scripted play-test bot with a known solution for the early levels</li>
+            <li>A deterministic trailer camera that steps the game one frame at a time</li>
+            <li>Built with Three.js and Vite, shipped to the web on GitHub Pages and to Windows with Electron</li>
+          </ul>
+        </div>
+      </div>
+      <p class="source"><a href="https://github.com/shonba23/verdant-rift">Read the source on GitHub</a></p>
+    </section>
+
+    <section class="cta-end">
+      <h2>Fold some space</h2>
+      <div class="actions">
+        <a class="btn btn-play" href="play/">Play in your browser</a>
+        <a class="btn btn-ghost" href="https://github.com/shonba23/verdant-rift/releases/latest">Download for Windows</a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="credits">
+    <h2>Credits</h2>
+    <ul>
+      <li>Game design and development by Shon Bashonik (<a href="https://github.com/shonba23">shonba23</a>)</li>
+      <li>Rift gauntlet hand model made with <a href="https://www.meshy.ai">Meshy</a>, licensed CC BY 4.0</li>
+      <li>Voice of SYLVA: <a href="https://huggingface.co/hexgrad/Kokoro-82M">Kokoro-82M</a> text-to-speech, Apache 2.0, voice bm_lewis</li>
+      <li>Built with <a href="https://threejs.org">Three.js</a>, <a href="https://vitejs.dev">Vite</a> and <a href="https://www.electronjs.org">Electron</a></li>
+      <li>Fonts: Cinzel and Inter, SIL Open Font License</li>
+    </ul>
+  </footer>
+  <script>
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const v = document.querySelector('.rift-video');
+      v.removeAttribute('autoplay'); v.pause();
+    }
+  </script>
+</body>
+</html>
