@@ -22,14 +22,14 @@ export class AssetManager {
   static MODEL_MANIFEST = {
     ruin_pillar:     { enabled: false, path: './assets/models/ruin_pillar.glb',     targetHeight: 6.0,  anchor: 'bottom' },
     ruin_arch:       { enabled: false, path: './assets/models/ruin_arch.glb',       targetHeight: 4.4,  anchor: 'bottom' },
-    ancient_tree:    { enabled: false, path: './assets/models/ancient_tree.glb',    targetHeight: 16.0, anchor: 'bottom' },
+    ancient_tree:    { enabled: true,  path: './assets/models/ancient_tree.glb',    targetHeight: 16.0, anchor: 'bottom' },
     heartwood_tree:  { enabled: false, path: './assets/models/heartwood_tree.glb',  targetHeight: 22.0, anchor: 'bottom' },
     fern_clump:      { enabled: false, path: './assets/models/fern_clump.glb',      targetHeight: 0.72, anchor: 'bottom' },
-    runic_relic:     { enabled: false, path: './assets/models/runic_relic.glb',     targetHeight: 0.84, anchor: 'center' },
+    runic_relic:     { enabled: true,  path: './assets/models/runic_relic.glb',     targetHeight: 0.84, anchor: 'center' },
     resonance_prism: { enabled: false, path: './assets/models/resonance_prism.glb', targetHeight: 0.84, anchor: 'center' },
     stalker_bloom:   { enabled: false, path: './assets/models/stalker_bloom.glb',   targetHeight: 1.32, anchor: 'bottom' },
-    lore_monolith:   { enabled: false, path: './assets/models/lore_monolith.glb',   targetHeight: 2.85, anchor: 'bottom' },
-    wayshrine:       { enabled: false, path: './assets/models/wayshrine.glb',       targetHeight: 2.35, anchor: 'bottom' },
+    lore_monolith:   { enabled: true,  path: './assets/models/lore_monolith.glb',   targetHeight: 2.85, anchor: 'bottom' },
+    wayshrine:       { enabled: true,  path: './assets/models/wayshrine.glb',       targetHeight: 2.35, anchor: 'bottom' },
     rift_hand:       { enabled: true,  path: './assets/models/rift_hand.glb',       targetHeight: 0.42, anchor: 'center' },
   };
 

@@ -1408,7 +1408,8 @@ export class Wayshrine extends Entity {
     });
     this.crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.26, 0), this.crystalMat);
     this.crystal.scale.set(0.85, 1.55, 0.85);
-    this.crystal.position.y = 2.02;
+    this._crystalY = 2.02;
+    this.crystal.position.y = this._crystalY;
     this.mesh.add(this.crystal);
 
     this.haloMat = new THREE.MeshBasicMaterial({
@@ -1428,6 +1429,13 @@ export class Wayshrine extends Entity {
       this._glbAttached = true;
       this.plinthPivot.visible = false;
       this.mesh.add(glb);
+      // The Meshy shrine carries its own crystal inside a bronze ring at ~1.69 m.
+      // Sit the glowing state crystal over it (slightly larger, so it shows the
+      // lit / unlit colour) and let the halo orbit the model's ring.
+      this._crystalY = 1.69;
+      this.crystal.scale.set(0.75, 1.35, 0.75);
+      this.crystal.position.y = this._crystalY;
+      this.haloRing.position.y = this._crystalY;
     }
   }
 
@@ -1472,7 +1480,7 @@ export class Wayshrine extends Entity {
     }
 
     this.crystal.rotation.y += dt * (this.lit ? 1.65 : 0.75);
-    this.crystal.position.y = 2.02 + Math.sin(time * 2.4) * 0.08;
+    this.crystal.position.y = this._crystalY + Math.sin(time * 2.4) * (this._glbAttached ? 0.03 : 0.08);
     this.haloRing.rotation.z += dt * (this.lit ? 1.2 : 0.45);
     this.haloRing.rotation.x = 0.42 + Math.sin(time * 1.5) * 0.18;
 
@@ -1548,9 +1556,9 @@ export class LoreMonolith extends Entity {
       roughness: 0.18,
       metalness: 0.1,
     });
-    const glyphStrip = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.52, 0.56), this.glyphMat);
-    glyphStrip.position.y = 1.5;
-    this.mesh.add(glyphStrip);
+    this.glyphStrip = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.52, 0.56), this.glyphMat);
+    this.glyphStrip.position.y = 1.5;
+    this.mesh.add(this.glyphStrip);
 
     this.haloMat = new THREE.MeshBasicMaterial({
       color: COLORS.YELLOW,
@@ -1569,6 +1577,11 @@ export class LoreMonolith extends Entity {
       this._glbAttached = true;
       this.stelePivot.visible = false;
       this.mesh.add(glb);
+      // The Meshy monolith has its own carved rune strip and a bronze ring at ~1.75 m:
+      // drop the box strip and let the memory halo circle just outside that ring.
+      this.glyphStrip.visible = false;
+      this.halo.position.y = 1.75;
+      this.halo.scale.setScalar(1.12);
     }
   }
 
