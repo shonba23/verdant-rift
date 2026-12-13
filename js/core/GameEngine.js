@@ -243,6 +243,10 @@ export class GameEngine {
       if (handGlb && typeof this.player.gun?.setCustomModel === 'function') {
         this.player.gun.setCustomModel(handGlb);
       }
+      const wardenGlb = this.assets.cloneModel('rift_hand');
+      if (wardenGlb && typeof this.world?.setPlayerGauntletModel === 'function') {
+        this.world.setPlayerGauntletModel(wardenGlb);
+      }
       if (this.state === GAME_STATE.MENU) {
         this.world.loadMenuShowcase();
       }
