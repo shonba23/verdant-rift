@@ -26,6 +26,10 @@ const BEARD_RIM = new THREE.Color(0xf4fff9);
 const FIGURE_BOTTOM = -0.66;
 const FIGURE_TOP = 0.74;
 const MOTE_COUNT = 46;
+// Figure-space anchors on the sculpted model (normalized to 1.4 m, feet at FIGURE_BOTTOM)
+export const SYLVA_MODEL_HEIGHT = FIGURE_TOP - FIGURE_BOTTOM;
+const SYLVA_LANTERN = [-0.272, 0.63, 0.02];
+const SYLVA_EYES = [0.022, 0.585, 0.16];
 
 const GHOST_VERT = /* glsl */ `
   varying vec3 vLocal;
@@ -96,6 +100,8 @@ const GHOST_FRAG = /* glsl */ `
   uniform float uHemH;
   uniform sampler2D uRunes;
   uniform float uUseRunes;
+  uniform sampler2D uMap;
+  uniform float uUseMap;
   varying vec3 vLocal;
   varying vec3 vViewN;
   varying vec3 vViewDir;
@@ -126,6 +132,19 @@ const GHOST_FRAG = /* glsl */ `
     col += uEmerald * fres * (0.35 + 0.6 * uAmp);
 
     float alpha = (uDensity + 0.78 * fres) * streak * tail;
+
+    // Sculpted (Meshy) form: his painted robe, beard and lantern show through the ectoplasm,
+    // washed spectral, and the glowing runes painted on him flare with his voice.
+    if (uUseMap > 0.5) {
+      vec3 tc = texture2D(uMap, vUv).rgb;
+      float lum = dot(tc, vec3(0.299, 0.587, 0.114));
+      vec3 spectral = mix(tc, vec3(lum) * vec3(0.78, 1.0, 0.96), 0.3);
+      col = mix(col, spectral * (1.0 + 0.35 * flow) + uRim * fres * 0.5 + uEmerald * fres * (0.2 + 0.5 * uAmp), 0.8);
+      float runeGlow = smoothstep(0.5, 0.85, tc.b) * smoothstep(0.04, 0.2, tc.b - tc.r);
+      col += uEmerald * runeGlow * (0.5 + 1.8 * uAmp);
+      alpha = (uDensity + 0.55 * fres) * mix(1.0, 0.7 + 0.6 * flow, 0.6) * tail;
+      alpha = max(alpha, runeGlow * 0.8 * tail);
+    }
 
     // Gold rune hem band
     if (uUseRunes > 0.5) {
@@ -292,6 +311,8 @@ export class SylvaSpirit {
         uHemH: { value: opts.hemH ?? 0.055 },
         uRunes: { value: this._runeTex },
         uUseRunes: { value: opts.runes ? 1 : 0 },
+        uMap: { value: opts.map || this._runeTex },
+        uUseMap: { value: opts.map ? 1 : 0 },
         uFigureInverse: { value: this._figureInverse },
       },
       vertexShader: GHOST_VERT,
@@ -768,6 +789,62 @@ export class SylvaSpirit {
     this._reducedMotion = Boolean(enabled);
   }
 
+  /**
+   * Swaps the procedural sculpt for the Meshy "Frostbound Wraith Mage" (public/assets/models/
+   * sylva_ghost.glb, normalized by AssetManager to SYLVA_MODEL height with its feet at y = 0).
+   * The model is drawn with the same ectoplasm shader (reveal from the wisps, gold seam,
+   * fresnel rim, wisp tail) sampling its own painted texture; the halo, motes, eye glints and
+   * the crystal glow + orbiting rune ring (moved onto his lantern) stay as living magic.
+   */
+  setModel(glbRoot) {
+    if (!glbRoot || this.model) return;
+    const meshes = [];
+    glbRoot.traverse((o) => { if (o.isMesh && o.geometry) meshes.push(o); });
+    if (meshes.length === 0) return;
+
+    const keep = new Set([this.motes, this.halo, this.staff]);
+    for (const child of this.figure.children) {
+      if (!keep.has(child)) child.visible = false;
+    }
+    // Staff: only its glow and orbiting rune ring survive, hung on the model's lantern
+    for (const child of this.staff.children) {
+      child.visible = child === this.crystalGlow || child === this.runeOrbit;
+    }
+    this.staff.position.set(
+      SYLVA_LANTERN[0] - this.crystal.position.x,
+      SYLVA_LANTERN[1] - this.crystal.position.y,
+      SYLVA_LANTERN[2] - this.crystal.position.z
+    );
+    this.crystalGlow.scale.setScalar(0.18);
+
+    const matCache = new Map();
+    for (const m of meshes) {
+      const src = Array.isArray(m.material) ? m.material[0] : m.material;
+      if (!matCache.has(src)) {
+        matCache.set(src, this._ghostMaterial({ map: src?.map || null, density: 0.5, side: THREE.DoubleSide }));
+      }
+      m.material = matCache.get(src);
+      m.renderOrder = 3;
+      m.frustumCulled = false;
+      m.castShadow = false;
+      m.receiveShadow = false;
+    }
+    this.model = glbRoot;
+    this.model.position.y = FIGURE_BOTTOM;
+    this.figure.add(this.model);
+
+    // Emerald glints in the shadow of the hood
+    if (this._eyeGlows) {
+      for (let i = 0; i < this._eyeGlows.length; i++) {
+        const g = this._eyeGlows[i];
+        g.removeFromParent();
+        g.position.set((i === 0 ? -1 : 1) * SYLVA_EYES[0], SYLVA_EYES[1], SYLVA_EYES[2]);
+        this.figure.add(g);
+      }
+    }
+    this._applyFade(this._fade);
+  }
+
   /** Viewport aspect of the viewmodel camera: keeps SYLVA in the left third of any screen */
   setAspect(aspect) {
     if (Number.isFinite(aspect) && aspect > 0.2) this._aspect = aspect;
@@ -852,6 +929,14 @@ export class SylvaSpirit {
     this.beard.scale.set(1, 1 + amp * 0.03, 1);
     this.hat.rotation.z = 0.1 + Math.sin(t * 0.9 + 0.5) * 0.025 * motion;
     this.freeArm.rotation.set(-0.12 - amp * 0.55 * motion, 0, 0.1 + Math.sin(t * 1.3) * 0.05 * motion);
+    if (this.model) {
+      // The sculpt drifts and leans into his words
+      this.model.rotation.set(
+        Math.sin(t * 2.3) * 0.025 * amp * motion + amp * 0.03,
+        Math.sin(t * 0.8) * 0.05 * motion,
+        Math.sin(t * 0.9) * 0.015 * motion
+      );
+    }
 
     const eye = 3.0 + amp * 5.0;
     this.eyeMat.color.copy(EMERALD).multiplyScalar(eye);
