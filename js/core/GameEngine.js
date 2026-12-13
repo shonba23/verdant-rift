@@ -250,6 +250,14 @@ export class GameEngine {
       if (wardenGlb && typeof this.world?.setPlayerGauntletModel === 'function') {
         this.world.setPlayerGauntletModel(wardenGlb);
       }
+      // Sculpted Rift Warden body (one clone each for the rift echo and the first-person legs)
+      if (typeof this.world?.setPlayerBodyModel === 'function' && this.assets.hasModel('rift_warden')) {
+        this.world.setPlayerBodyModel(() => this.assets.cloneModel('rift_warden'));
+      }
+      const sylvaGlb = this.assets.cloneModel('sylva_ghost');
+      if (sylvaGlb && typeof this.sylva?.setModel === 'function') {
+        this.sylva.setModel(sylvaGlb);
+      }
       if (this.state === GAME_STATE.MENU) {
         this.world.loadMenuShowcase();
       }
