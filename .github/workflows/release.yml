@@ -1,8 +1,11 @@
 name: Build Windows installer and publish a Release
 
+# Runs when the version in package.json changes on main (or by hand from the Actions tab).
+# The Release and its tag (v<version>) are created automatically.
 on:
   push:
-    tags: ['v*']
+    branches: [main]
+    paths: ['package.json']
   workflow_dispatch:
 
 permissions:
@@ -18,12 +21,16 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - name: Read version
+        id: ver
+        shell: bash
+        run: echo "tag=v$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
       - name: Build installer and portable exe
         run: npx vite build && npx electron-builder --win --publish never
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || 'v6.3.0' }}
-          name: VERDANT RIFT ${{ github.ref_type == 'tag' && github.ref_name || 'v6.3.0' }}
+          tag_name: ${{ steps.ver.outputs.tag }}
+          name: VERDANT RIFT ${{ steps.ver.outputs.tag }}
           body: |
             Windows build of VERDANT RIFT.
 
@@ -33,5 +40,6 @@ jobs:
             Windows may show a SmartScreen warning because the app is not code-signed: choose "More info" then "Run anyway".
 
             Or play in your browser: https://shonba23.github.io/verdant-rift/
+          target_commitish: ${{ github.sha }}
           files: |
             release/*.exe
