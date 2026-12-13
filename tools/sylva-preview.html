@@ -1,0 +1,53 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>SYLVA preview</title>
+<style>html,body{margin:0;height:100%;background:#000;overflow:hidden}canvas{display:block}</style></head>
+<body>
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { SylvaSpirit } from '../js/entities/SylvaSpirit.js';
+
+const params = new URLSearchParams(location.search);
+const close = params.has('close');
+const fade = Number(params.get('fade') ?? 1);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+// stand-in for the game world: a misty forest gradient
+const bg = document.createElement('canvas'); bg.width = 4; bg.height = 256;
+const g = bg.getContext('2d'); const gr = g.createLinearGradient(0, 0, 0, 256);
+gr.addColorStop(0, '#5f8f86'); gr.addColorStop(0.55, '#2c4a3a'); gr.addColorStop(1, '#1a2418');
+g.fillStyle = gr; g.fillRect(0, 0, 4, 256);
+const bgTex = new THREE.CanvasTexture(bg); bgTex.colorSpace = THREE.SRGBColorSpace; scene.background = bgTex;
+scene.add(new THREE.HemisphereLight(0xd2e4d8, 0x161d19, 0.95));
+const key = new THREE.DirectionalLight(0xfff1d6, 2.1); key.position.set(1.4, 2.4, 1.5); scene.add(key);
+const rim = new THREE.DirectionalLight(0x88d4b8, 1.1); rim.position.set(-2.2, 1.0, -0.8); scene.add(rim);
+const cam = new THREE.PerspectiveCamera(54, innerWidth / innerHeight, 0.05, 12);
+const sylva = new SylvaSpirit();
+sylva.setAspect(cam.aspect);
+scene.add(sylva.group);
+sylva.showNow();
+sylva._fade = fade; sylva._linger = 99;
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType }));
+composer.addPass(new RenderPass(scene, cam));
+composer.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth, innerHeight), 0.44, 0.55, 1.05));
+composer.addPass(new OutputPass());
+let t = 0;
+function frame(amp) {
+  t += 1 / 60;
+  sylva.update(1 / 60, fade >= 1, amp);
+  sylva._fade = fade; sylva._applyFade(fade);
+  if (close) {
+    const p = new THREE.Vector3(); sylva.group.getWorldPosition(p);
+    cam.position.set(p.x + 0.55, p.y + 0.12, p.z + 1.15); cam.lookAt(p.x, p.y + 0.05, p.z);
+  }
+  composer.render();
+}
+window.renderFrames = (n, amp = 0.5) => { for (let i = 0; i < n; i++) frame(amp); return true; };
+window.ready = true;
+</script></body></html>
