@@ -1,0 +1,13 @@
+{
+  "title": "<div class='full'><div class='title'>VERDANT RIFT</div><div class='sub'>A first-person puzzle expedition</div></div>",
+  "cap_rifts": "<div class='caption'>Fold space with paired rifts</div>",
+  "cap_fling": "<div class='caption'>Momentum carries through the fold</div>",
+  "cap_chronos": "<div class='caption'>Bend time to cross the impossible</div>",
+  "cap_world": "<div class='caption'>Eight chapters of a living, overgrown sanctuary</div>",
+  "sub_intro1": "<div class='subtitle'><b>SYLVA</b>They tore the sky to conquer time…</div>",
+  "sub_intro2": "<div class='subtitle'><b>SYLVA</b>…and the forest answered.</div>",
+  "sub_intro3": "<div class='subtitle'><b>SYLVA</b>Awaken, Echo. Mend what was broken.</div>",
+  "sub_chronos": "<div class='subtitle'><b>SYLVA</b>Time bows inside the Chronos Dome while your own footsteps remain free.</div>",
+  "sub_outro": "<div class='subtitle'><b>SYLVA</b>The rift is healed, Weaver. Step softly into the golden dawn.</div>",
+  "end": "<div class='full end'><div class='title'>VERDANT RIFT</div><div class='play'>Play free in your browser</div><div class='url'>shonba23.github.io/verdant-rift</div><div class='small'>Windows download on GitHub</div></div>"
+}

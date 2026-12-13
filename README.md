@@ -1,6 +1,6 @@
 # VERDANT RIFT
 
-**[▶ Play in your browser](https://shonba23.github.io/verdant-rift/)** · [Windows download](https://github.com/shonba23/verdant-rift/releases)
+**[▶ Play in your browser](https://shonba23.github.io/verdant-rift/play/)** · [Watch the trailer](https://shonba23.github.io/verdant-rift/) · [Windows download](https://github.com/shonba23/verdant-rift/releases)
 
 A stylized 3D first-person puzzle expedition through an overgrown sanctuary. Weave
 paired rifts onto Moonstone surfaces to walk (or fall) through space, steer prism
@@ -33,6 +33,12 @@ slows to a quarter speed.
 
 Best in a desktop browser with a dedicated GPU (Chrome, Edge or Firefox). Click the
 game window to capture the mouse.
+
+## Site and trailer
+
+The landing page lives in `site/` and is published at the root of GitHub Pages; the game
+build is published under `/play/`. The trailer is captured from the game itself, one
+frame at a time, by the tools in `tools/trailer/` (see its README).
 
 ## Run it locally
 
