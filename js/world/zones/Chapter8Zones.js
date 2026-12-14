@@ -114,6 +114,9 @@ ZoneBuilder.registerZone(17, {
     ctx.box(9.5, 5.1, -49.5, 3.2, 3.0, 0.8, 'dark');
     // Central Gatehouse Stealth Cover Monolith framing the final push
     ctx.box(0, 4.95, -49.0, 2.6, 2.7, 0.8, 'dark');
+    // West cover pillar: hides the West Obelisk relic run (bridge, moonstone hop, plinth) from the west
+    // gatehouse Bloom, which otherwise watches the whole trip from 15 m away.
+    ctx.box(-5.3, 4.95, -48.5, 1.8, 2.7, 1.2, 'dark');
 
     // Grand Overhead Cathedral Approach Arch Ribs
     ctx.ruinArchRib(0, 10.0, -15.5, 12.2, 0.40, 0);

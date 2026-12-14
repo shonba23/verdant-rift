@@ -12,6 +12,9 @@ import { PHYSICS } from './Constants.js';
  *   lateral WASD/Left-Stick steering, honors Space/A exit-boost cooldown, and resolves full
  *   sub-stepped AABB collisions so streams can never push entities into geometry.
  */
+// Largest sideways correction the solver will make in one go (see _resolveHorizontal).
+const MAX_SIDE_PUSH = 1.0;
+
 export class PhysicsWorld {
   constructor() {
     this.colliders = [];
@@ -528,6 +531,12 @@ export class PhysicsWorld {
       const penFloor = col.box.max.y - this._bodyBox.min.y;
       const penCeil = this._bodyBox.max.y - col.box.min.y;
 
+      // A deep vertical overlap with a moving shuttle is not a landing or a head bump: the
+      // shuttle slid into the body from the side. Snapping up onto it, or down by the shuttle's
+      // depth (which buries the body in the floor so the horizontal solver shoves it out of the
+      // map), are both wrong. Leave it to the horizontal pass, which nudges the body aside.
+      if (col.delta && Math.min(penFloor, penCeil) > 0.45) continue;
+
       if (penFloor <= penCeil) {
         body.position.y = col.box.max.y;
         if (body.velocity.y <= 0) {
@@ -575,6 +584,15 @@ export class PhysicsWorld {
           continue;
         }
       }
+
+      // Push the body out along the shallower horizontal axis only. Without this, a body that
+      // grazes the edge of a wide slab (stepping off a balcony, or a moving shuttle clipping it)
+      // is shoved along the other axis across the slab's whole width, often out of the map.
+      // A real push is never more than a substep of motion, so a huge one is always a glitch.
+      const penX = Math.min(this._bodyBox.max.x - col.box.min.x, col.box.max.x - this._bodyBox.min.x);
+      const penZ = Math.min(this._bodyBox.max.z - col.box.min.z, col.box.max.z - this._bodyBox.min.z);
+      if (axis === 'x' ? penZ < penX : penX <= penZ) continue;
+      if (Math.min(penX, penZ) > MAX_SIDE_PUSH) continue;
 
       if (axis === 'x') {
         const penRight = this._bodyBox.max.x - col.box.min.x;

@@ -1,5 +1,6 @@
 // Usage: node tests/bot.mjs <solve-script.js>   (script body runs in page with `bot` in scope, may be async, returns a value)
-// Needs Playwright: `npm i -D playwright && npx playwright install chromium`.
+// Needs Playwright: `npm i -D playwright && npx playwright install chromium`. Uses full Chromium (channel 'chromium'):
+// the stripped headless shell runs out of memory on long levels (Levels 12 and 17 crashed it).
 const { chromium } = await import('playwright').catch(() => import('/opt/node-tools/node_modules/playwright/index.mjs'));
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -10,8 +11,8 @@ const srv = spawn('npx', ['vite', 'preview', '--port', String(port), '--strictPo
 const stopSrv = () => { try { process.kill(-srv.pid); } catch {} };
 process.on('exit', stopSrv);
 await new Promise(r => setTimeout(r, 2500));
-const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
-const page = await browser.newPage({ viewport: { width: 480, height: 270 } });
+const browser = await chromium.launch({ channel: 'chromium', args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const page = await browser.newPage({ viewport: { width: 480, height: 270 } }); await page.route('**/favicon.ico', r => r.fulfill({ status: 204, body: '' }));
 await page.addInitScript(() => { localStorage.setItem('verdant_rift_test_mode', '1'); localStorage.setItem('verdant_rift_quality', 'performance'); localStorage.setItem('verdant_rift_bloom_enabled', '0'); localStorage.setItem('verdant_rift_portal_res', '256'); });
 const errors = [];
 page.on('pageerror', e => errors.push('PAGEERROR: ' + (e.stack || e.message).split('\n').slice(0, 4).join(' | ')));

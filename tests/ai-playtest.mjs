@@ -16,8 +16,8 @@ process.on('exit', stopSrv);
 await new Promise(r => setTimeout(r, 2500));
 const libs = ['tests/bot-lib.js', 'tests/ai/nav.js', 'tests/ai/agent.js'].map(f => fs.readFileSync(root + f, 'utf8'));
 for (const L of levels) {
-  const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
-  const page = await browser.newPage({ viewport: { width: 640, height: 360 } });
+  const browser = await chromium.launch({ channel: 'chromium', args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  const page = await browser.newPage({ viewport: { width: 640, height: 360 } }); await page.route('**/favicon.ico', r => r.fulfill({ status: 204, body: '' }));
   await page.addInitScript(() => { localStorage.setItem('verdant_rift_test_mode', '1'); localStorage.setItem('verdant_rift_quality', 'performance'); localStorage.setItem('verdant_rift_bloom_enabled', '0'); localStorage.setItem('verdant_rift_portal_res', '256'); });
   const errors = [];
   page.on('pageerror', e => errors.push((e.stack || e.message).split('\n').slice(0, 3).join(' | ')));

@@ -83,7 +83,7 @@ await bot.pause(150); say('stage3', bot.info().receivers, JSON.stringify(blooms(
 if (!bot.info().receivers.includes('c5a_exit_a:1')) return 'FAIL: receiver A';
 bot.state.sneak = false;
 if (!bot.grab(9.6, 4.18, -51.5)) return 'FAIL: grab relic 3';
-bot.walkTo(6.0, -52.8, { maxSec: 6 }); bot.walkTo(-3.0, -46.2, { maxSec: 8 });
+bot.walkTo(6.0, -52.8, { maxSec: 6 }); bot.walkTo(-3.0, -52.8, { maxSec: 8 }); bot.walkTo(-3.4, -46.2, { maxSec: 8 }); // around the cover blocks
 await bot.pause(150); say('relic -> B', bot.dropAt(-6.2, -47.2, 3.6)); bot.wait(1.0);
 if (!bot.info().exitOpen) return 'FAIL: exit closed ' + JSON.stringify(bot.info());
 bot.walkTo(0, -52.0, { maxSec: 6 }); bot.walkTo(0, -56, { maxSec: 6 }); await bot.pause(1500);

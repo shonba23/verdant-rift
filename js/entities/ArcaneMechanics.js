@@ -96,6 +96,9 @@ const AETHER_FRAGMENT = `
 // -----------------------------------------------------------------------------
 // 1. STALKER BLOOM — Solid-Collision Botanical Sentinel + Multi-Stage Kill Animation
 // -----------------------------------------------------------------------------
+// How close to the wall a sideways Aether stream lets go of its rider (see AetherCurrent.sampleBody).
+const AETHER_WALL_RELEASE = 1.2;
+
 export class StalkerBloom extends Entity {
   static _sharedGeos = null;
 
@@ -2233,11 +2236,18 @@ export class AetherCurrent extends Entity {
     const hitRad = this.radius + body.halfW * 0.45;
     const hitRadSq = hitRad * hitRad;
 
-    for (let i = 0; i < this.activeSegmentCount; i++) {
+    // Check the downstream (rifted) legs first: a stream folded through rifts can cross its own
+    // earlier leg, and a rider at the crossing must keep going the way the rift sent them
+    // instead of being pulled back into the upstream leg and round the loop forever.
+    for (let i = this.activeSegmentCount - 1; i >= 0; i--) {
       const seg = this.segments[i];
       this._tmpA.subVectors(this._bodyCenter, seg.start);
       const along = this._tmpA.dot(seg.dir);
       if (along < -0.35 || along > seg.length + 0.25) continue;
+      // A sideways stream that runs into a wall (an arrival monolith) sets its rider down there
+      // instead of pinning them against the stone until they jump out in front of the Blooms.
+      // Vertical geysers keep carrying, so you can still hop off at the top.
+      if (seg.endsAtWall && Math.abs(seg.dir.y) < 0.5 && along > seg.length - AETHER_WALL_RELEASE) continue;
 
       this._tmpB.copy(seg.start).addScaledVector(seg.dir, along);
       const radialDx = this._tmpB.x - this._bodyCenter.x;
@@ -2288,8 +2298,10 @@ export class AetherCurrent extends Entity {
       this._raycaster.set(this._segOrigin, this._segDir);
       this._raycaster.far = bestDist;
       const hits = this._raycaster.intersectObjects(rayMeshes, false);
+      let hitWall = false;
       if (hits.length > 0 && hits[0].distance < bestDist) {
         bestDist = hits[0].distance;
+        hitWall = true;
       }
 
       if (linked) {
@@ -2298,12 +2310,14 @@ export class AetherCurrent extends Entity {
           bestDist = tA;
           hitRift = riftA;
           exitRift = riftB;
+          hitWall = false;
         }
         const tB = this._raycastRift(this._segOrigin, this._segDir, riftB, bestDist + 0.2);
         if (tB !== null && tB < bestDist + 0.2) {
           bestDist = tB;
           hitRift = riftB;
           exitRift = riftA;
+          hitWall = false;
         }
       }
 
@@ -2313,6 +2327,7 @@ export class AetherCurrent extends Entity {
       seg.start.copy(this._segOrigin);
       seg.dir.copy(this._segDir);
       seg.length = bestDist;
+      seg.endsAtWall = hitWall;
 
       seg.mesh.position.copy(this._segOrigin).addScaledVector(this._segDir, bestDist * 0.5);
       seg.mesh.quaternion.setFromUnitVectors(this._upAxis, this._segDir);

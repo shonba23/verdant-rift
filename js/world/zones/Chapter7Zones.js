@@ -126,8 +126,10 @@ ZoneBuilder.registerZone(15, {
 
     // North Arrival Monolith at (-6.0, 5.7, -50.2) — stops Stage-4 Aether stream & shields from Gatehouse Blooms!
     ctx.box(-6.0, 5.7, -50.2, 3.2, 3.0, 0.8, 'dark');
-    // Flanking Stealth Cover Pillar protecting East Gatehouse flank
-    ctx.box(2.8, 5.55, -50.0, 1.5, 2.7, 1.2, 'dark');
+    // Flanking Stealth Cover Pillar protecting East Gatehouse flank. 2.0 m deep (was 1.2) so it
+    // really hides the wind-stream landing spot in front of the North Arrival Monolith from the
+    // East Bloom; at 1.2 m its sightline slipped past the pillar's north face.
+    ctx.box(2.8, 5.55, -50.4, 1.5, 2.7, 2.0, 'dark');
 
     // High Windward Corridor -> Zone 16 (C7B: The Gale Spire) at y = 4.2
     ctx.corridor({
