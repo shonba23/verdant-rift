@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { COLORS, getActivePalette } from '../core/Constants.js';
+import { buildRiftVambrace, ARM_CUT_Y } from './RiftVambrace.js';
 
 const SPARK_COUNT = 28;
 const MOTE_COUNT = 26;
@@ -996,8 +997,14 @@ export class RiftHand {
         'float vein = smoothstep( 0.10, 0.42, veinTex.b - max( veinTex.r, veinTex.g * 0.55 ) * 0.75 ) * smoothstep( 0.25, 0.6, veinTex.b );',
         'totalEmissiveRadiance = emissive * vein * 0.3;',
       ].join('\n') : '';
+      // The sculpt's own short forearm is clipped below the wrist; the sheet's vambrace
+      // (RiftVambrace.js) takes its place.
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying float vArmY;')
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvArmY = position.y;');
       shader.fragmentShader = shader.fragmentShader
-        .replace('#include <common>', '#include <common>\nuniform vec3 uRimColor;\nuniform float uRimStrength;')
+        .replace('#include <common>', `#include <common>\nuniform vec3 uRimColor;\nuniform float uRimStrength;\nvarying float vArmY;`)
+        .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\nif ( vArmY < ${ARM_CUT_Y.toFixed(4)} ) discard;`)
         .replace('#include <emissivemap_fragment>', [
           '#include <emissivemap_fragment>',
           veinGlow,
@@ -1005,7 +1012,7 @@ export class RiftHand {
           `totalEmissiveRadiance += uRimColor * pow(vRim, 4.0) * uRimStrength * ${texturedSource ? '0.08' : '1.0'};`,
         ].join('\n'));
     };
-    armorMat.customProgramCacheKey = () => (texturedSource ? 'riftHandRimVeins' : 'riftHandRim');
+    armorMat.customProgramCacheKey = () => (texturedSource ? 'riftHandRimVeinsArm' : 'riftHandRimArm');
     this._customRingMat = ringMat;
 
     for (let i = 0; i < meshes.length; i++) {
@@ -1018,6 +1025,12 @@ export class RiftHand {
       inner.add(m);
       if (isRing) this._customRingMesh = m;
     }
+    // Forearm from the Rift Hand sheet: verdigris bronze vambrace + sleeve, same model space
+    inner.add(buildRiftVambrace({
+      geo: (g) => this._trackGeo(g),
+      mat: (m) => this._trackMat(m),
+      tex: (t) => this._trackTex(t),
+    }));
 
     // Palm centre (model space) drives where the cast orb, magic circle and sparks ignite
     const palm = new THREE.Vector3().fromArray(F.palm).applyMatrix4(basis).multiplyScalar(F.scale).add(inner.position);
@@ -1587,4 +1600,4 @@ export class RiftHand {
     this._motePosAttr = null;
     this._dorsalMat = null;
   }
-}
+}
