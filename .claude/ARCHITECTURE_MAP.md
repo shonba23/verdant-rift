@@ -9,6 +9,7 @@ Entry: `index.html` -> `js/main.js` (boot, chapter registration). Engine loop: `
 - `InputManager.js` keyboard/mouse/gamepad; `SaveSystem.js` saves and settings
 - `AssetManager.js` loads `.glb` models from `public/assets/models/`
 - `TextureFactory.js` procedural textures; `SanctuarySurfaces.js` Sanctuary floor/walls/archways/torches
+- `ConceptKit.js` shared stone / verdigris bronze / wood / rune materials for the concept-sheet assets
 - `EnvironmentDirector.js` biome lighting and fog; `SanctuaryPolishController.js` boot and zone-0 handoff
 - `CinematicDirector.js` story intro; `CinematicAudioEngine.js`, `AudioManager.js`, `MusicManager.js` sound
 - `VoiceManager.js` plays SYLVA's MP3 lines (`public/assets/voice/`)
@@ -16,8 +17,8 @@ Entry: `index.html` -> `js/main.js` (boot, chapter registration). Engine loop: `
 
 ## js/entities
 - `Rift.js` portals: placement, transit, portal view
-- `ArcaneMechanics.js` Stalker Blooms, prisms, beams, Aether Currents, Chronos Domes, lifts/shuttles
-- `SanctuaryObjects.js` relics, pedestals, wayshrines, lore stones
+- `ArcaneMechanics.js` Stalker Blooms, prisms, beams, Aether Currents, Chronos Domes + amber ChronosTunnel, lifts/shuttles
+- `SanctuaryObjects.js` relics, floor buttons (SunstonePedestal), sliding doors (SanctuaryGate), wayshrines, lore stones
 - `SylvaSpirit.js` SYLVA's ghost body; `Entity.js` base class
 
 ## js/player
@@ -27,7 +28,7 @@ Entry: `index.html` -> `js/main.js` (boot, chapter registration). Engine loop: `
 ## js/world
 - `ZoneBuilder.js` builds level geometry from zone data (huge file)
 - `WorldStreamer.js` loads/unloads zones, per-frame world update
-- `RuinProps.js` ruins and Heartwood Tree
+- `RuinProps.js` ruins and Heartwood Tree; `ArchRibKit.js` banded stone ceiling ribs (room arches, ctx.ruinArchRib)
 - `zones/PrologueZones.js` levels 0-2; `zones/Chapter<N>Zones.js` two levels each (Ch1 = 3-4 ... Ch8 = 17-18)
 
 ## js/ui

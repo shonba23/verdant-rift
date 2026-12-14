@@ -175,14 +175,12 @@ const MAIN_MENU_ROOT_SELECTORS = [
           color: #ffffff;
         }
         .vr-polish-btn.vr-quit-btn {
-          opacity: 0.86;
-          border-color: rgba(230, 178, 128, 0.30);
+          opacity: 0.9;
         }
         .vr-polish-btn.vr-quit-btn:hover {
           opacity: 1;
-          border-color: rgba(255, 138, 118, 0.62);
-          background: rgba(68, 22, 20, 0.62);
-          color: #ffe8e2;
+          color: #ffe2da;
+          text-shadow: 0 0 10px rgba(255, 120, 96, 0.7), 0 2px 2px rgba(0, 0, 0, 0.85);
         }
         .vr-polish-divider {
           width: 100%;
