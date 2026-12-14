@@ -23,7 +23,7 @@ Entry: `index.html` -> `js/main.js` (boot, chapter registration). Engine loop: `
 
 ## js/player
 - `PlayerController.js` first-person movement and camera
-- `RiftHand.js` the left-hand gauntlet (pose, motion); `RiftWarden.js` the player's body
+- `RiftHand.js` the right-hand gauntlet (pose, motion); `RiftVambrace.js` its bronze forearm (sheet, 14 Dec); `RiftWarden.js` the player's body
 
 ## js/world
 - `ZoneBuilder.js` builds level geometry from zone data (huge file)
