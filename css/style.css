@@ -545,54 +545,184 @@
     width: min(340px, 100%);
   }
   
+  /* --------------------------------------------------------------------------
+     SANCTUARY MENU BUTTONS (concept sheet): aged verdigris bronze bevelled frame,
+     carved dark slate face, centred glowing cyan runic lettering, runic corner bosses.
+     States: default, hover (focus), pressed (active), selected (.nav-primary / .is-selected),
+     disabled (locked).
+     -------------------------------------------------------------------------- */
   .nav-btn {
+    --btn-frame: linear-gradient(135deg, #7a5a34 0%, #4f9a88 22%, #8d6b3d 46%, #3f8070 70%, #6d5130 100%);
+    --btn-glow: 0 0 0 rgba(0, 0, 0, 0);
     appearance: none;
+    position: relative;
     display: flex;
+    flex-direction: column;
     align-items: center;
-    justify-content: space-between;
+    justify-content: center;
+    gap: 2px;
     width: 100%;
-    padding: 14px 20px;
-    border-radius: 10px;
-    border: 1px solid var(--border-glass);
-    background: rgba(14, 24, 19, 0.72);
-    color: var(--text-main);
+    min-height: 58px;
+    padding: 11px 34px;
+    border-radius: 7px;
+    border: 3px solid transparent;
+    background:
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 320 72' preserveAspectRatio='none'%3E%3Cg fill='none' stroke='%230d0f10' stroke-opacity='0.55' stroke-width='1.1'%3E%3Cpath d='M22 8l14 12 -4 14 10 9'/%3E%3Cpath d='M120 66l8 -14 18 -6 6 -14'/%3E%3Cpath d='M210 6l-6 16 12 10 -2 16'/%3E%3Cpath d='M282 62l-10 -10 4 -14 14 -6'/%3E%3Cpath d='M60 64l10 -8 22 2'/%3E%3C/g%3E%3Cg fill='none' stroke='%236a7276' stroke-opacity='0.22' stroke-width='0.8'%3E%3Cpath d='M23 9l14 12 -4 14 10 9'/%3E%3Cpath d='M211 7l-6 16 12 10 -2 16'/%3E%3C/g%3E%3C/svg%3E") center / 100% 100% no-repeat padding-box,
+      radial-gradient(120% 140% at 50% 0%, rgba(120, 132, 138, 0.16), rgba(0, 0, 0, 0) 60%) padding-box,
+      linear-gradient(180deg, #3b4043 0%, #2a2e30 52%, #1c1f21 100%) padding-box,
+      var(--btn-frame) border-box;
+    box-shadow:
+      inset 0 0 0 1px rgba(0, 0, 0, 0.7),
+      inset 0 2px 4px rgba(255, 255, 255, 0.07),
+      inset 0 -10px 18px rgba(0, 0, 0, 0.45),
+      0 5px 12px rgba(0, 0, 0, 0.55),
+      var(--btn-glow);
+    color: #8ff3ff;
     font-family: var(--font-display);
-    font-size: 15px;
-    font-weight: 600;
-    letter-spacing: 0.12em;
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: 0.14em;
     text-transform: uppercase;
+    text-shadow: 0 0 10px rgba(95, 230, 255, 0.7), 0 0 2px rgba(190, 250, 255, 0.9), 0 2px 2px rgba(0, 0, 0, 0.85);
     cursor: pointer;
-    backdrop-filter: blur(10px);
-    transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+    text-decoration: none;
+    transition: transform 0.12s ease, box-shadow 0.16s ease, color 0.16s ease, filter 0.16s ease;
   }
-  
+
+  /* Runic corner bosses */
+  .nav-btn::before {
+    content: '';
+    position: absolute;
+    inset: -4px;
+    pointer-events: none;
+    background:
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg transform='rotate(0 12 12)'%3E%3Cpath d='M0 0H21L13 6.5H6.5V13L0 21Z' fill='%235f8f7c' stroke='%232b2a20' stroke-width='1'/%3E%3Cpath d='M1.5 1.5H17L11.5 5.5' fill='none' stroke='%23b08a52' stroke-width='1'/%3E%3Cpath d='M4 4.5V11M4 6.5L8 4.5M4 8.5L7 10.5' fill='none' stroke='%238ff3ff' stroke-width='1.3' stroke-linecap='round'/%3E%3Ccircle cx='10' cy='10' r='1.1' fill='%23d6b16e'/%3E%3C/g%3E%3C/svg%3E") top left / 18px 18px no-repeat,
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg transform='rotate(90 12 12)'%3E%3Cpath d='M0 0H21L13 6.5H6.5V13L0 21Z' fill='%235f8f7c' stroke='%232b2a20' stroke-width='1'/%3E%3Cpath d='M1.5 1.5H17L11.5 5.5' fill='none' stroke='%23b08a52' stroke-width='1'/%3E%3Cpath d='M4 4.5V11M4 6.5L8 4.5M4 8.5L7 10.5' fill='none' stroke='%238ff3ff' stroke-width='1.3' stroke-linecap='round'/%3E%3Ccircle cx='10' cy='10' r='1.1' fill='%23d6b16e'/%3E%3C/g%3E%3C/svg%3E") top right / 18px 18px no-repeat,
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg transform='rotate(180 12 12)'%3E%3Cpath d='M0 0H21L13 6.5H6.5V13L0 21Z' fill='%235f8f7c' stroke='%232b2a20' stroke-width='1'/%3E%3Cpath d='M1.5 1.5H17L11.5 5.5' fill='none' stroke='%23b08a52' stroke-width='1'/%3E%3Cpath d='M4 4.5V11M4 6.5L8 4.5M4 8.5L7 10.5' fill='none' stroke='%238ff3ff' stroke-width='1.3' stroke-linecap='round'/%3E%3Ccircle cx='10' cy='10' r='1.1' fill='%23d6b16e'/%3E%3C/g%3E%3C/svg%3E") bottom right / 18px 18px no-repeat,
+      url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cg transform='rotate(270 12 12)'%3E%3Cpath d='M0 0H21L13 6.5H6.5V13L0 21Z' fill='%235f8f7c' stroke='%232b2a20' stroke-width='1'/%3E%3Cpath d='M1.5 1.5H17L11.5 5.5' fill='none' stroke='%23b08a52' stroke-width='1'/%3E%3Cpath d='M4 4.5V11M4 6.5L8 4.5M4 8.5L7 10.5' fill='none' stroke='%238ff3ff' stroke-width='1.3' stroke-linecap='round'/%3E%3Ccircle cx='10' cy='10' r='1.1' fill='%23d6b16e'/%3E%3C/g%3E%3C/svg%3E") bottom left / 18px 18px no-repeat;
+  }
+
+  /* Inner bevel channel: lights up cyan on hover, pressed and selected */
+  .nav-btn::after {
+    content: '';
+    position: absolute;
+    inset: 3px;
+    border-radius: 4px;
+    border: 1px solid rgba(143, 243, 255, 0);
+    pointer-events: none;
+    transition: border-color 0.16s ease, box-shadow 0.16s ease;
+  }
+
+  .nav-btn > * {
+    position: relative;
+    z-index: 1;
+  }
+
   .nav-btn small {
     font-family: var(--font-body);
     font-size: 11px;
     font-weight: 500;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.06em;
     text-transform: none;
-    color: var(--gold-soft);
+    color: #d8bd84;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
   }
-  
+
   .nav-btn:hover,
   .nav-btn:focus-visible {
     outline: none;
-    transform: translateX(6px);
-    border-color: var(--gold-soft);
-    background: rgba(22, 38, 30, 0.88);
-    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.38);
+    --btn-frame: linear-gradient(135deg, #8a6a3c 0%, #6fd8c4 24%, #a98450 48%, #5fc0aa 72%, #7a5a34 100%);
+    --btn-glow: 0 0 16px rgba(95, 230, 255, 0.55);
+    color: #c4fbff;
+    transform: translateY(-1px);
   }
-  
-  .nav-primary {
-    border-color: color-mix(in srgb, var(--rift-a) 48%, transparent);
-    background: linear-gradient(90deg, color-mix(in srgb, var(--rift-a) 18%, rgba(14, 24, 19, 0.85)), rgba(14, 24, 19, 0.78));
+
+  .nav-btn:hover::after,
+  .nav-btn:focus-visible::after {
+    border-color: rgba(143, 243, 255, 0.7);
+    box-shadow: 0 0 8px rgba(95, 230, 255, 0.45), inset 0 0 8px rgba(95, 230, 255, 0.25);
   }
-  
+
+  .nav-btn:active {
+    transform: translateY(1px);
+    --btn-glow: 0 0 10px rgba(95, 230, 255, 0.4);
+    filter: brightness(0.92);
+  }
+
+  .nav-btn:active::after {
+    border-color: rgba(143, 243, 255, 0.85);
+    box-shadow: inset 0 0 16px rgba(95, 230, 255, 0.55), inset 0 -2px 0 rgba(143, 243, 255, 0.9);
+  }
+
+  /* Selected / primary: bright gold-bronze frame with a cyan halo */
+  .nav-primary,
+  .nav-btn.is-selected {
+    --btn-frame: linear-gradient(135deg, #f2d48c 0%, #b08a52 25%, #fff0c0 50%, #a8844c 75%, #f2d48c 100%);
+    --btn-glow: 0 0 12px rgba(95, 230, 255, 0.35);
+  }
+
+  .nav-primary::after,
+  .nav-btn.is-selected::after {
+    border-color: rgba(143, 243, 255, 0.45);
+  }
+
+  .nav-btn:disabled,
+  .nav-btn[aria-disabled='true'] {
+    cursor: not-allowed;
+    filter: grayscale(1) brightness(0.7);
+    color: #9aa3a6;
+    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+    transform: none;
+    --btn-glow: 0 0 0 rgba(0, 0, 0, 0);
+  }
+
+  .nav-btn:disabled::after,
+  .nav-btn[aria-disabled='true']::after {
+    border-color: transparent;
+    box-shadow: none;
+  }
+
   .nav-subtle {
-    opacity: 0.82;
+    opacity: 0.86;
   }
-  
+
+  /* Buy me a coffee: small bronze plaque under the main menu */
+  .title-support {
+    margin-top: 18px;
+    width: min(340px, 100%);
+    display: flex;
+    justify-content: center;
+  }
+
+  .nav-btn.nav-coffee {
+    width: auto;
+    min-height: 0;
+    flex-direction: row;
+    gap: 10px;
+    padding: 8px 22px;
+    font-size: 13px;
+    color: #ffd58a;
+    text-shadow: 0 0 8px rgba(255, 190, 90, 0.55), 0 2px 2px rgba(0, 0, 0, 0.85);
+  }
+
+  .nav-btn.nav-coffee:hover,
+  .nav-btn.nav-coffee:focus-visible {
+    color: #fff0c8;
+    --btn-glow: 0 0 16px rgba(255, 190, 90, 0.5);
+  }
+
+  .nav-btn.nav-coffee:hover::after,
+  .nav-btn.nav-coffee:focus-visible::after {
+    border-color: rgba(255, 210, 140, 0.7);
+    box-shadow: 0 0 8px rgba(255, 190, 90, 0.4);
+  }
+
+  .nav-coffee-icon {
+    font-size: 17px;
+    line-height: 1;
+    text-shadow: none;
+  }
+
   .glass-panel {
     background: var(--bg-glass-deep);
     border: 1px solid var(--border-glass);

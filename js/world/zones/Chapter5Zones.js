@@ -16,6 +16,7 @@ import {
   StoneShuttle,
   ResonancePrism,
   ChronosDome,
+  ChronosTunnel,
 } from '../../entities/ArcaneMechanics.js';
 
 /**
@@ -280,6 +281,10 @@ ZoneBuilder.registerZone(11, {
     );
 
     ctx.setExitDoor(0, 3.6, -54.0, ['c5a_exit_a', 'c5a_exit_b']);
+
+    // Golden-amber Slow-Motion Field Tunnel along the Twilight Observatory Corridor (nothing
+    // moves in here, so it only bends time for the look and SYLVA's line; no puzzle change)
+    ctx.add(new ChronosTunnel(ctx.vec(0, 5.4, -59.0), 9.6, 2.7, null, 0), 'chronosDomes');
     ctx.setPreloadTrigger(0, 5.6, -48.5, 18, 5.0, 8);
   },
 

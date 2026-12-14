@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { getArchRibGeometry } from './ArchRibKit.js';
+import { getStoneMaterial, getVerdigrisMaterial, getRuneGlowMaterial } from '../core/ConceptKit.js';
 import { PropKit, buildCrumbledWall, buildRuinArch, buildHeartwoodTree, addCanopy } from './RuinProps.js';
 import { PHYSICS, WORLD_MAP, COLORS } from '../core/Constants.js';
 import {
@@ -224,11 +226,23 @@ export class ZoneBuilder {
       },
 
       ruinArchRib(lx, ly, lz, radius = 8.0, tube = 0.36, yaw = 0) {
-        const trimMat = world.textures.get('trimMetal');
-        const rib = new THREE.Mesh(
-          new THREE.TorusGeometry(radius, tube, 8, 28, Math.PI),
-          trimMat
-        );
+        // Concept sheet "Sanctuary Arch Ribs": banded stone rib, bronze brackets, rune channel, ivy
+        const geo = getArchRibGeometry(radius, radius, tube * 1.8, tube * 1.5);
+        const rib = new THREE.Group();
+        const stone = new THREE.Mesh(geo.stone, getStoneMaterial());
+        stone.castShadow = true;
+        stone.receiveShadow = true;
+        rib.add(stone, new THREE.Mesh(geo.bronze, getVerdigrisMaterial()), new THREE.Mesh(geo.rune, getRuneGlowMaterial()));
+        const vineMat = world.textures.get('vine');
+        const vineGeo = new THREE.PlaneGeometry(1.4, 2.4);
+        vineGeo.translate(0, -1.2, 0);
+        for (const t of [0.3, 0.46, 0.72]) {
+          const a = Math.PI * t;
+          const vine = new THREE.Mesh(vineGeo, vineMat);
+          vine.position.set(Math.cos(a) * radius, Math.sin(a) * radius - tube * 0.6, 0.02);
+          vine.rotation.y = (t - 0.5) * 0.8;
+          rib.add(vine);
+        }
         rib.position.set(ox + lx, oy + ly, oz + lz);
         rib.rotation.y = yaw;
         zone.group.add(rib);
@@ -1713,7 +1727,10 @@ export class ZoneBuilder {
       }
     }
 
-    const archCount = Math.max(3, Math.round(d / 8.5));
+    // Open-sky halls use the concept sheet's 4 m rib spacing; caverns keep their wide beams
+    const archCount = enclosedCavern
+      ? Math.max(3, Math.round(d / 8.5))
+      : Math.max(3, Math.round((d * 0.68) / 4.0) + 1);
 
     if (enclosedCavern) {
       const archBeamGeo = new THREE.BoxGeometry(w + 0.6, 0.56, 0.74);
@@ -1746,13 +1763,13 @@ export class ZoneBuilder {
       // Graceful curved dark-bronze overhead architectural rib arches framing the open sky
       const archSpanRadius = w * 0.51;
       const archRiseScale = Math.min(0.42, 3.6 / Math.max(4.0, archSpanRadius));
-      const curvedRibGeo = new THREE.TorusGeometry(archSpanRadius, 0.34, 8, 28, Math.PI);
-      const curvedRibInst = new THREE.InstancedMesh(curvedRibGeo, trimMat, archCount);
-
-      // Subtle bronze keystone crest at apex of each curved rib arch
-      const keystoneGeo = new THREE.BoxGeometry(0.76, 0.72, 0.96);
-      world.textures.applyBoxUVs(keystoneGeo, 0.76, 0.72, 0.96, 2.6);
-      const keystoneInst = new THREE.InstancedMesh(keystoneGeo, trimMat, archCount);
+      // Concept sheet "Sanctuary Arch Ribs": banded stone ribs with bronze brackets and runes
+      const ribGeo = getArchRibGeometry(archSpanRadius, archSpanRadius * archRiseScale, 0.5, 0.42);
+      const curvedRibInst = new THREE.InstancedMesh(ribGeo.stone, getStoneMaterial(), archCount);
+      curvedRibInst.castShadow = true;
+      curvedRibInst.receiveShadow = true;
+      const keystoneInst = new THREE.InstancedMesh(ribGeo.bronze, getVerdigrisMaterial(), archCount);
+      const ribRuneInst = new THREE.InstancedMesh(ribGeo.rune, getRuneGlowMaterial(), archCount);
 
       // Soft moss cushions hugging the arch shoulders + rich layered hanging vines
       const shoulderMossGeo = new THREE.BoxGeometry(w * 0.28, 0.26, 0.86);
@@ -1773,15 +1790,11 @@ export class ZoneBuilder {
         const az = -d * 0.16 - (i / Math.max(1, archCount - 1)) * (d * 0.68);
         dummy.position.set(ox, archBaseY, oz + az);
         dummy.rotation.set(0, 0, 0);
-        dummy.scale.set(1.0, archRiseScale, 1.0);
-        dummy.updateMatrix();
-        curvedRibInst.setMatrixAt(i, dummy.matrix);
-
-        dummy.position.set(ox, apexY, oz + az);
-        dummy.rotation.set(0, 0, 0);
         dummy.scale.set(1, 1, 1);
         dummy.updateMatrix();
+        curvedRibInst.setMatrixAt(i, dummy.matrix);
         keystoneInst.setMatrixAt(i, dummy.matrix);
+        ribRuneInst.setMatrixAt(i, dummy.matrix);
 
         for (const side of [-1, 1]) {
           const sx = side * w * 0.31;
@@ -1826,9 +1839,10 @@ export class ZoneBuilder {
 
       curvedRibInst.instanceMatrix.needsUpdate = true;
       keystoneInst.instanceMatrix.needsUpdate = true;
+      ribRuneInst.instanceMatrix.needsUpdate = true;
       shoulderMossInst.instanceMatrix.needsUpdate = true;
       vineInst.instanceMatrix.needsUpdate = true;
-      zone.group.add(curvedRibInst, keystoneInst, shoulderMossInst, vineInst);
+      zone.group.add(curvedRibInst, keystoneInst, ribRuneInst, shoulderMossInst, vineInst);
     }
 
     if (!openSides) {

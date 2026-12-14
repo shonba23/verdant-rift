@@ -1,5 +1,15 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Entity } from './Entity.js';
+import {
+  getStoneMaterial,
+  getVerdigrisMaterial,
+  getWoodMaterial,
+  getRuneGlowMaterial,
+  getPlateTopTextures,
+  getSoftDotTexture,
+  applyBoxProjectionUVs,
+} from '../core/ConceptKit.js';
 import { PHYSICS, COLORS, getActivePalette } from '../core/Constants.js';
 
 /**
@@ -186,6 +196,55 @@ export class RunicRelic extends Entity {
 // -----------------------------------------------------------------------------
 // 2. SUNSTONE PEDESTAL — Strictly Live / Momentary Weight-Activated Channel Switch
 // -----------------------------------------------------------------------------
+// Floor button (pressure plate) geometry, shared by every pedestal.
+const FLOOR_BUTTON_CORE_Y = 0.07; // core centre; top sits 0.08 m above the housing when idle
+const FLOOR_BUTTON_TRAVEL = 0.1;
+const FLOOR_BUTTON_WELL_MAT = new THREE.MeshStandardMaterial({ color: 0x1c1d1a, roughness: 0.9, metalness: 0.2 });
+let floorButtonGeo = null;
+function getFloorButtonGeometry() {
+  if (floorButtonGeo) return floorButtonGeo;
+  const flat = (g, y) => { g.rotateX(Math.PI * 0.5); g.translate(0, y, 0); return g; };
+  // Square stone tile with a round opening for the plate
+  const shape = new THREE.Shape();
+  shape.moveTo(-0.96, -0.96);
+  shape.lineTo(0.96, -0.96);
+  shape.lineTo(0.96, 0.96);
+  shape.lineTo(-0.96, 0.96);
+  shape.lineTo(-0.96, -0.96);
+  const hole = new THREE.Path();
+  hole.absarc(0, 0, 0.86, 0, Math.PI * 2, true);
+  shape.holes.push(hole);
+  const tile = new THREE.ExtrudeGeometry(shape, { depth: 0.04, bevelEnabled: false, curveSegments: 32 });
+  tile.rotateX(-Math.PI * 0.5);
+  applyBoxProjectionUVs(tile, 2.0);
+  const well = new THREE.CylinderGeometry(0.86, 0.86, 0.01, 40);
+  well.translate(0, 0.005, 0);
+
+  // Bronze housing: outer collar, coil band, retention ring, six riveted clamps
+  const parts = [
+    flat(new THREE.TorusGeometry(0.9, 0.06, 8, 48), 0.055),
+    flat(new THREE.TorusGeometry(0.8, 0.028, 6, 48), 0.04),
+    flat(new THREE.TorusGeometry(0.74, 0.04, 8, 48), 0.06),
+  ];
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + Math.PI / 6;
+    const clamp = new THREE.BoxGeometry(0.17, 0.07, 0.36);
+    clamp.translate(0, 0.075, 0.84);
+    clamp.rotateY(a);
+    const rivet = new THREE.CylinderGeometry(0.028, 0.028, 0.03, 8);
+    rivet.translate(0, 0.12, 0.92);
+    rivet.rotateY(a);
+    parts.push(clamp, rivet);
+  }
+  const housing = mergeGeometries(parts.map((g) => g.toNonIndexed()), false);
+
+  const core = new THREE.CylinderGeometry(0.7, 0.72, 0.1, 40);
+  const statusRing = new THREE.TorusGeometry(0.715, 0.016, 6, 48);
+  const glow = new THREE.PlaneGeometry(1.7, 1.7);
+  floorButtonGeo = { tile, well, housing, core, statusRing, glow };
+  return floorButtonGeo;
+}
+
 export class SunstonePedestal extends Entity {
   constructor(position, channelId, opts = {}) {
     super(position);
@@ -202,50 +261,57 @@ export class SunstonePedestal extends Entity {
   }
 
   _buildMesh() {
+    // Concept sheet "Floor Buttons": 2 m stone tile, 1.4 m bronze-housed runic plate,
+    // glowing core, 0.08 m proud when idle and 0.10 m of press travel.
     this.mesh = new THREE.Group();
     this.mesh.position.copy(this.position);
+    const geo = getFloorButtonGeometry();
 
-    const baseMat = new THREE.MeshStandardMaterial({
-      color: 0x354238,
-      roughness: 0.72,
-      metalness: 0.22,
-    });
-    const bronzeMat = new THREE.MeshStandardMaterial({
-      color: 0x9b8252,
-      roughness: 0.34,
-      metalness: 0.78,
-    });
+    const tile = new THREE.Mesh(geo.tile, getStoneMaterial());
+    tile.receiveShadow = true;
+    const well = new THREE.Mesh(geo.well, FLOOR_BUTTON_WELL_MAT);
+    const housing = new THREE.Mesh(geo.housing, getVerdigrisMaterial());
+    housing.castShadow = false;
+    housing.receiveShadow = true;
+    this.mesh.add(tile, well, housing);
 
-    // Stepped octagonal sanctuary stone plinth
-    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(1.16, 1.32, 0.14, 8), baseMat);
-    plinth.position.y = 0.07;
-    plinth.receiveShadow = true;
-    this.mesh.add(plinth);
-
-    const collar = new THREE.Mesh(new THREE.TorusGeometry(0.98, 0.06, 8, 24), bronzeMat);
-    collar.rotation.x = Math.PI * 0.5;
-    collar.position.y = 0.14;
-    this.mesh.add(collar);
-
-    // Depressible glowing Sunstone plate
+    // Moving runic core plate (palette-tinted glow)
+    const top = getPlateTopTextures();
     this.plateMat = new THREE.MeshStandardMaterial({
-      color: COLORS.ANTLINE_OFF,
+      color: 0xffffff,
+      map: top.map,
       emissive: COLORS.ANTLINE_OFF,
-      emissiveIntensity: 0.75,
-      roughness: 0.32,
-      metalness: 0.25,
+      emissiveMap: top.emissiveMap,
+      emissiveIntensity: 0.6,
+      roughness: 0.8,
+      metalness: 0.05,
     });
-    this.plate = new THREE.Mesh(new THREE.CylinderGeometry(0.86, 0.9, 0.14, 16), this.plateMat);
-    this.plate.position.y = 0.19;
+    this.plate = new THREE.Mesh(geo.core, this.plateMat);
+    this.plate.position.y = FLOOR_BUTTON_CORE_Y;
     this.plate.receiveShadow = true;
     this.mesh.add(this.plate);
 
-    // Outer status halo ring
+    // Status channel ring inside the retention ring
     this.ringMat = new THREE.MeshBasicMaterial({ color: COLORS.YELLOW });
-    this.ring = new THREE.Mesh(new THREE.TorusGeometry(1.06, 0.036, 8, 28), this.ringMat);
+    this.ring = new THREE.Mesh(geo.statusRing, this.ringMat);
     this.ring.rotation.x = Math.PI * 0.5;
-    this.ring.position.y = 0.16;
+    this.ring.position.y = 0.062;
     this.mesh.add(this.ring);
+
+    // Soft light bloom over the core while pressed
+    this.glowMat = new THREE.MeshBasicMaterial({
+      color: COLORS.YELLOW,
+      map: getSoftDotTexture(),
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.glow = new THREE.Mesh(geo.glow, this.glowMat);
+    this.glow.rotation.x = -Math.PI * 0.5;
+    this.glow.position.y = 0.09;
+    this.glow.visible = false;
+    this.mesh.add(this.glow);
   }
 
   setPalette(palette) {
@@ -258,10 +324,10 @@ export class SunstonePedestal extends Entity {
     const pal = this._lastPalette || getActivePalette('default');
     const col = this.isActive ? pal.conduitOn : pal.riftB;
     const plateCol = this.isActive ? pal.conduitOn : pal.conduitOff;
-    this.plateMat.color.setHex(plateCol);
     this.plateMat.emissive.setHex(plateCol);
-    this.plateMat.emissiveIntensity = this.isActive ? 1.75 : 0.45;
+    this.plateMat.emissiveIntensity = this.isActive ? 2.4 : 0.7;
     this.ringMat.color.setHex(col);
+    this.glowMat.color.setHex(plateCol);
   }
 
   _bodyPresses(body, world) {
@@ -328,7 +394,9 @@ export class SunstonePedestal extends Entity {
 
     const targetPress = this.isActive ? 1.0 : 0.0;
     this.pressAnim += (targetPress - this.pressAnim) * Math.min(1, dt * 14.0);
-    this.plate.position.y = 0.19 - this.pressAnim * 0.095;
+    this.plate.position.y = FLOOR_BUTTON_CORE_Y - this.pressAnim * FLOOR_BUTTON_TRAVEL;
+    this.glowMat.opacity = this.pressAnim * 0.55;
+    this.glow.visible = this.pressAnim > 0.02;
   }
 }
 
@@ -953,60 +1021,69 @@ export class SanctuaryGate extends Entity {
     this.mesh = new THREE.Group();
     this.mesh.position.copy(this.position);
 
-    const frameMat = new THREE.MeshStandardMaterial({
-      color: 0x354238,
-      roughness: 0.72,
-      metalness: 0.24,
-    });
-    const leafMat = new THREE.MeshStandardMaterial({
-      color: this.isGreatSeal ? 0x454e41 : 0x3b483d,
-      roughness: 0.62,
-      metalness: 0.34,
-    });
-    const bronzeMat = new THREE.MeshStandardMaterial({
-      color: 0xa68c56,
-      roughness: 0.32,
-      metalness: 0.84,
-    });
+    // Concept sheet "Sanctuary Sliding Doors": stone block frame with bronze bands,
+    // top bronze guide rail with roller hangers, two bronze-strapped wooden leaves that
+    // slide sideways into the wall, an interlocking central seal and a rune band.
+    const W = this.doorW;
+    const H = this.doorH;
+    const stoneMat = getStoneMaterial();
+    const bronzeMat = getVerdigrisMaterial();
 
-    // Sculpted stone lintel & jambs
-    const jambGeo = new THREE.BoxGeometry(0.34, this.doorH + 0.2, 0.72);
-    const leftJamb = new THREE.Mesh(jambGeo, frameMat);
-    leftJamb.position.set(-this.doorW * 0.5 - 0.14, this.doorH * 0.5, 0);
-    const rightJamb = new THREE.Mesh(jambGeo, frameMat);
-    rightJamb.position.set(this.doorW * 0.5 + 0.14, this.doorH * 0.5, 0);
-    const lintel = new THREE.Mesh(new THREE.BoxGeometry(this.doorW + 0.72, 0.4, 0.82), frameMat);
-    lintel.position.set(0, this.doorH + 0.18, 0);
-    this.mesh.add(leftJamb, rightJamb, lintel);
+    const frameParts = [];
+    const bronzeParts = [];
+    const box = (list, w, h, d, x, y, z) => {
+      const g = new THREE.BoxGeometry(w, h, d);
+      g.translate(x, y, z);
+      list.push(g.toNonIndexed());
+    };
 
-    // Status keystone crystal above arch
-    this.statusMat = new THREE.MeshBasicMaterial({ color: COLORS.YELLOW });
-    this.keystone = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), this.statusMat);
-    this.keystone.position.set(0, this.doorH + 0.18, 0.44);
+    // Jambs: stacked ashlar blocks of alternating width
+    const jambW = 0.5;
+    const blockH = H > 3.6 ? 0.66 : 0.58;
+    for (const side of [-1, 1]) {
+      let y = 0;
+      let k = 0;
+      while (y < H + 0.24 - 0.01) {
+        const h = Math.min(blockH, H + 0.24 - y);
+        const w = k % 2 === 0 ? jambW : jambW + 0.08;
+        box(frameParts, w, h - 0.02, 0.8, side * (W * 0.5 + w * 0.5), y + h * 0.5, 0);
+        y += h;
+        k++;
+      }
+      // Bronze bands wrapping each jamb
+      for (const fy of [0.16, 0.72]) {
+        box(bronzeParts, jambW + 0.1, 0.12, 0.84, side * (W * 0.5 + jambW * 0.5), H * fy, 0);
+      }
+      // Plinth block
+      box(frameParts, jambW + 0.22, 0.3, 0.96, side * (W * 0.5 + jambW * 0.5), 0.15, 0);
+    }
+    // Lintel course + cornice
+    box(frameParts, W + jambW * 2 + 0.1, 0.5, 0.86, 0, H + 0.49, 0);
+    box(frameParts, W + jambW * 2 + 0.4, 0.22, 1.0, 0, H + 0.85, 0);
+    box(bronzeParts, W + jambW * 2 + 0.14, 0.1, 0.9, 0, H + 0.27, 0);
+    // Top guide rail (both faces) and bottom runner track + threshold
+    for (const fz of [-1, 1]) {
+      box(bronzeParts, W + 0.6, 0.09, 0.07, 0, H + 0.1, fz * 0.25);
+    }
+    box(frameParts, W + 0.2, 0.05, 1.0, 0, 0.025, 0);
+    box(bronzeParts, W + 0.2, 0.03, 0.12, 0, 0.065, 0);
+
+    const frame = new THREE.Mesh(applyBoxProjectionUVs(mergeGeometries(frameParts, false), 1.2), stoneMat);
+    frame.castShadow = true;
+    frame.receiveShadow = true;
+    const frameBronze = new THREE.Mesh(mergeGeometries(bronzeParts, false), bronzeMat);
+    this.mesh.add(frame, frameBronze);
+
+    // Status keystone crystal set into the lintel
+    this.statusMat = new THREE.MeshBasicMaterial({ color: COLORS.YELLOW, side: THREE.DoubleSide });
+    this.keystone = new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 0), this.statusMat);
+    this.keystone.position.set(0, H + 0.52, 0.5);
     this.mesh.add(this.keystone);
 
-    // Split Carved Door Leaves
-    const leafGeo = new THREE.BoxGeometry(this._leafW, this.doorH, 0.32);
-    const trimGeo = new THREE.BoxGeometry(0.14, this.doorH - 0.36, 0.38);
-
-    this.leftLeaf = new THREE.Group();
-    this.leftLeaf.position.set(-this._leafW * 0.5, this.doorH * 0.5, 0);
-    const leftSlab = new THREE.Mesh(leafGeo, leafMat);
-    leftSlab.castShadow = true;
-    leftSlab.receiveShadow = true;
-    const leftTrim = new THREE.Mesh(trimGeo, bronzeMat);
-    leftTrim.position.x = this._leafW * 0.5 - 0.08;
-    this.leftLeaf.add(leftSlab, leftTrim);
-
-    this.rightLeaf = new THREE.Group();
-    this.rightLeaf.position.set(this._leafW * 0.5, this.doorH * 0.5, 0);
-    const rightSlab = new THREE.Mesh(leafGeo, leafMat);
-    rightSlab.castShadow = true;
-    rightSlab.receiveShadow = true;
-    const rightTrim = new THREE.Mesh(trimGeo, bronzeMat);
-    rightTrim.position.x = -this._leafW * 0.5 + 0.08;
-    this.rightLeaf.add(rightSlab, rightTrim);
-
+    this.leftLeaf = this._buildLeaf(-1);
+    this.leftLeaf.position.set(-this._leafW * 0.5, H * 0.5, 0);
+    this.rightLeaf = this._buildLeaf(1);
+    this.rightLeaf.position.set(this._leafW * 0.5, H * 0.5, 0);
     this.mesh.add(this.leftLeaf, this.rightLeaf);
 
     // Blocking raycast proxy attached cleanly to _colliderEntry
@@ -1017,6 +1094,90 @@ export class SanctuaryGate extends Entity {
     proxy.position.set(0, this.doorH * 0.5, 0);
     this.mesh.add(proxy);
     this._colliderEntry.mesh = proxy;
+  }
+
+  /**
+   * One wooden door leaf in its own local space (centre of the leaf at the origin).
+   * side = -1 for the left leaf (seal on its +x edge), +1 for the right leaf.
+   */
+  _buildLeaf(side) {
+    const lw = this._leafW;
+    const H = this.doorH;
+    const inner = -side * lw * 0.5; // x of the edge that meets the other leaf
+    const outer = side * lw * 0.5;
+    const group = new THREE.Group();
+
+    const slab = new THREE.Mesh(new THREE.BoxGeometry(lw, H, 0.28), getWoodMaterial());
+    slab.castShadow = true;
+    slab.receiveShadow = true;
+    group.add(slab);
+
+    const parts = [];
+    const box = (w, h, d, x, y, z) => {
+      const g = new THREE.BoxGeometry(w, h, d);
+      g.translate(x, y, z);
+      parts.push(g.toNonIndexed());
+    };
+    // Edge stiles and horizontal straps (proud on both faces)
+    box(0.13, H, 0.32, inner + side * 0.065, 0, 0);
+    box(0.13, H, 0.32, outer - side * 0.065, 0, 0);
+    for (const fy of [-0.44, -0.12, 0.2, 0.44]) {
+      box(lw, 0.13, 0.32, 0, H * fy, 0);
+    }
+    // Rivets along the straps
+    for (const fy of [-0.44, -0.12, 0.2, 0.44]) {
+      for (let i = 1; i < 4; i++) {
+        const rx = outer - side * (lw * i) / 4;
+        for (const fz of [-1, 1]) {
+          const r = new THREE.CylinderGeometry(0.03, 0.03, 0.03, 6);
+          r.rotateX(Math.PI * 0.5);
+          r.translate(rx, H * fy, fz * 0.17);
+          parts.push(r.toNonIndexed());
+        }
+      }
+    }
+    // Hanger straps up into the guide rail, with roller wheels
+    for (const fx of [0.28, 0.72]) {
+      const hx = outer - side * lw * fx;
+      for (const fz of [-1, 1]) {
+        box(0.14, 0.36, 0.05, hx, H * 0.5 + 0.02, fz * 0.18);
+        const wheel = new THREE.CylinderGeometry(0.08, 0.08, 0.06, 12);
+        wheel.rotateX(Math.PI * 0.5);
+        wheel.translate(hx, H * 0.5 + 0.12, fz * 0.22);
+        parts.push(wheel.toNonIndexed());
+      }
+    }
+    // Half of the interlocking central seal
+    const sealR = Math.min(0.62, lw * 0.42);
+    const sealY = -H * 0.04;
+    const seal = new THREE.CylinderGeometry(sealR, sealR, 0.36, 24, 1, false, 0, Math.PI);
+    seal.rotateX(Math.PI * 0.5);
+    if (side < 0) seal.rotateZ(Math.PI); // left leaf holds the x <= 0 half
+    seal.translate(inner, sealY, 0);
+    parts.push(seal.toNonIndexed());
+    // Flush pull
+    box(0.09, 0.36, 0.3, outer - side * 0.34, -H * 0.12, 0);
+
+    group.add(new THREE.Mesh(mergeGeometries(parts, false), getVerdigrisMaterial()));
+
+    // Glowing seal ring half (palette status colour) on both faces
+    const ringGeo = new THREE.RingGeometry(sealR * 0.56, sealR * 0.68, 20, 1,
+      side > 0 ? -Math.PI * 0.5 : Math.PI * 0.5, Math.PI);
+    for (const fz of [-1, 1]) {
+      const ring = new THREE.Mesh(ringGeo, this.statusMat);
+      ring.position.set(inner, sealY, fz * 0.185);
+      group.add(ring);
+    }
+    // Rune band between the straps
+    const runeGeo = new THREE.PlaneGeometry(lw - 0.36, 0.16);
+    const runeMat = getRuneGlowMaterial(0x58d8e8);
+    for (const fz of [-1, 1]) {
+      const band = new THREE.Mesh(runeGeo, runeMat);
+      band.position.set(0, H * 0.04 + 0.1, fz * 0.145);
+      if (fz < 0) band.rotation.y = Math.PI;
+      group.add(band);
+    }
+    return group;
   }
 
   setPalette(palette) {

@@ -2,7 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { app, BrowserWindow, ipcMain, Menu, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, dialog, shell } = require('electron');
 
 /**
  * Verdant Rift v6.4 — Electron Desktop Main Process (`electron/main.cjs`).
@@ -93,7 +93,13 @@ function createMainWindow() {
   });
 
   // Prevent popups or untrusted external navigation inside the game window
-  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // Only the support link may leave the game, and it opens in the player's own browser.
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https:\/\/(www\.)?buymeacoffee\.com\//i.test(url)) {
+      shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
 
   // Clean reveal only once the dark sanctuary frame is ready (zero white flash)
   mainWindow.once('ready-to-show', () => {

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { Entity } from './Entity.js';
 import { PHYSICS, COLORS, getActivePalette } from '../core/Constants.js';
+import { getStoneMaterial, getSoftDotTexture, getMonolithRuneTexture } from '../core/ConceptKit.js';
 
 const MAX_BRIDGE_SEGMENTS = 4;
 const MAX_AETHER_SEGMENTS = 4;
@@ -24,14 +25,24 @@ function isInsideWayshrineSanctuary(p, world) {
   return false;
 }
 
+// Concept sheet "Slow-Motion Arena": a viscous, rippling, iridescent chrono membrane.
+// Sum-of-sines wobble keeps it cheap (no noise textures) on the Performance preset.
 const CHRONOS_VERTEX = `
+  uniform float uTime;
+  uniform float uWobble;
+  uniform float uRadius;
   varying vec3 vNormalView;
   varying vec3 vViewDir;
   varying vec3 vLocalPos;
   void main() {
-    vLocalPos = position;
-    vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    vNormalView = normalize(normalMatrix * normal);
+    vec3 q = position / max(0.001, uRadius) * 2.6;
+    float w = sin(q.x * 1.3 + uTime * 0.55) * sin(q.y * 1.1 - uTime * 0.42) * sin(q.z * 1.2 + uTime * 0.47);
+    w += 0.45 * sin(q.x * 2.3 - q.z * 1.9 + uTime * 0.9);
+    w += 0.25 * sin(q.y * 3.1 + q.z * 2.2 - uTime * 1.2);
+    vec3 displaced = position + normal * w * uWobble;
+    vLocalPos = displaced / max(0.001, uRadius);
+    vec4 mvPos = modelViewMatrix * vec4(displaced, 1.0);
+    vNormalView = normalize(normalMatrix * normalize(normal + vec3(w * 0.12)));
     vViewDir = normalize(-mvPos.xyz);
     gl_Position = projectionMatrix * mvPos;
   }
@@ -40,25 +51,141 @@ const CHRONOS_VERTEX = `
 const CHRONOS_FRAGMENT = `
   uniform float uTime;
   uniform vec3 uColor;
+  uniform vec3 uCyan;
   uniform float uActive;
   varying vec3 vNormalView;
   varying vec3 vViewDir;
   varying vec3 vLocalPos;
 
   void main() {
-    float ndotv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-    float fresnel = pow(1.0 - ndotv, 2.2);
+    vec3 n = normalize(vNormalView);
+    float ndotv = abs(dot(n, normalize(vViewDir)));
+    float fresnel = pow(1.0 - ndotv, 2.0);
 
-    float latBands = smoothstep(0.82, 0.98, abs(sin(vLocalPos.y * 5.2 - uTime * 1.4)));
-    float merBands = smoothstep(0.92, 0.99, abs(sin(atan(vLocalPos.z, vLocalPos.x) * 6.0 + uTime * 0.45)));
-    float lattice = (latBands * 0.32 + merBands * 0.22);
+    // Slow swirling temporal refraction bands
+    float ang = atan(vLocalPos.z, vLocalPos.x);
+    float swirl = sin(vLocalPos.y * 4.2 + ang * 3.0 + uTime * 0.5 + sin(vLocalPos.x * 3.0 + uTime * 0.3) * 1.6);
+    float swirl2 = sin(ang * 5.0 - vLocalPos.y * 6.0 - uTime * 0.35);
 
-    vec3 col = mix(uColor, vec3(1.0, 0.92, 0.68), fresnel * 0.42 + lattice * 0.35);
-    float alpha = (0.06 + fresnel * 0.34 + lattice * 0.16) * uActive;
-    if (alpha < 0.008) discard;
+    // Thin-film iridescence (cyan -> violet -> teal)
+    vec3 iri = 0.5 + 0.5 * cos(6.28318 * (vec3(0.0, 0.33, 0.67) + fresnel * 0.8 + swirl * 0.12 + uTime * 0.02));
+    vec3 base = mix(uCyan, uColor, 0.5 + 0.5 * swirl);
+    vec3 col = mix(base, iri, 0.32);
+
+    // Chronal lightning filaments crawling over the membrane
+    float arcLine = 1.0 - abs(sin(vLocalPos.x * 7.0 + sin(vLocalPos.y * 9.0 + uTime * 1.9) * 1.4 + vLocalPos.z * 3.0 + uTime * 0.7));
+    float arcs = pow(arcLine, 80.0) * smoothstep(0.6, 0.98, sin(uTime * 1.3 + vLocalPos.z * 4.0 + vLocalPos.y * 2.0)) * 0.7;
+
+    // Soft wet highlights
+    float spec = smoothstep(0.82, 0.97, n.y * 0.62 + n.x * 0.38) * 0.55;
+
+    col += vec3(0.75, 0.95, 1.0) * (arcs * 1.4 + spec);
+    float alpha = (0.05 + fresnel * 0.42 + (swirl2 * 0.5 + 0.5) * 0.05 + arcs * 0.55 + spec * 0.35) * uActive;
+    if (alpha < 0.006) discard;
     gl_FragColor = vec4(col, alpha);
   }
 `;
+
+// Concept sheet "Slow-Motion Field Tunnel": golden-amber ribbed translucent conduit.
+const CHRONOS_TUNNEL_VERTEX = `
+  uniform float uTime;
+  uniform float uRadius;
+  uniform float uLength;
+  varying vec3 vNormalView;
+  varying vec3 vViewDir;
+  varying vec3 vLocalPos;
+  void main() {
+    float axial = position.y / max(0.001, uLength) + 0.5;
+    float ang = atan(position.z, position.x);
+    float ribs = sin(axial * uLength * 3.1 - uTime * 0.6) * 0.06;
+    float wob = sin(ang * 3.0 + axial * 7.0 + uTime * 0.5) * 0.025 + sin(ang * 5.0 - uTime * 0.7 + axial * 3.0) * 0.015;
+    float flare = pow(abs(axial * 2.0 - 1.0), 6.0) * 0.12;
+    vec3 radial = normalize(vec3(position.x, 0.0, position.z));
+    vec3 displaced = position + radial * uRadius * (ribs + wob + flare);
+    vLocalPos = vec3(displaced.x / uRadius, axial, displaced.z / uRadius);
+    vec4 mvPos = modelViewMatrix * vec4(displaced, 1.0);
+    vNormalView = normalize(normalMatrix * normal);
+    vViewDir = normalize(-mvPos.xyz);
+    gl_Position = projectionMatrix * mvPos;
+  }
+`;
+
+const CHRONOS_TUNNEL_FRAGMENT = `
+  uniform float uTime;
+  uniform vec3 uColor;
+  uniform float uActive;
+  uniform float uLength;
+  varying vec3 vNormalView;
+  varying vec3 vViewDir;
+  varying vec3 vLocalPos;
+  void main() {
+    float ndotv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
+    float fresnel = pow(1.0 - ndotv, 1.8);
+    float ang = atan(vLocalPos.z, vLocalPos.x);
+    float eddy = sin(ang * 4.0 + vLocalPos.y * uLength * 0.9 - uTime * 0.8 + sin(vLocalPos.y * 9.0 + uTime) * 1.2);
+    float ribLine = smoothstep(0.7, 1.0, sin(vLocalPos.y * uLength * 3.1 - uTime * 0.6));
+    float arcLine = 1.0 - abs(sin(ang * 6.0 + sin(vLocalPos.y * 14.0 + uTime * 1.7) * 1.3 + uTime * 0.5));
+    float arcs = pow(arcLine, 70.0) * smoothstep(0.6, 0.98, sin(uTime * 1.1 + vLocalPos.y * 5.0)) * 0.6;
+    vec3 col = mix(uColor, vec3(1.0, 0.93, 0.62), fresnel * 0.55 + ribLine * 0.3 + arcs);
+    float endFade = smoothstep(0.0, 0.05, vLocalPos.y) * smoothstep(1.0, 0.95, vLocalPos.y);
+    float alpha = (0.1 + fresnel * 0.42 + ribLine * 0.14 + (eddy * 0.5 + 0.5) * 0.05 + arcs * 0.5) * uActive * (0.55 + 0.45 * endFade);
+    if (alpha < 0.006) discard;
+    gl_FragColor = vec4(col, alpha);
+  }
+`;
+
+const CHRONOS_CYAN = 0x6fe9ff;
+const CHRONOS_AMBER = 0xffa630;
+
+function chronosRand(seed) {
+  let s = Math.floor(Math.abs(seed) * 1000) % 2147483647 || 1;
+  return () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+}
+
+/** Frozen debris + suspended chronal motes, shared by domes and tunnels. */
+function buildChronalSuspension(group, rand, count, placeFn, color) {
+  const debrisGeo = new THREE.DodecahedronGeometry(1, 0);
+  const debrisMat = getStoneMaterial();
+  const debris = new THREE.InstancedMesh(debrisGeo, debrisMat, count.debris);
+  const dummy = new THREE.Object3D();
+  const v = new THREE.Vector3();
+  for (let i = 0; i < count.debris; i++) {
+    placeFn(rand, v);
+    dummy.position.copy(v);
+    dummy.rotation.set(rand() * 6, rand() * 6, rand() * 6);
+    const sc = 0.08 + rand() * 0.2;
+    dummy.scale.set(sc, sc * (0.6 + rand() * 0.6), sc);
+    dummy.updateMatrix();
+    debris.setMatrixAt(i, dummy.matrix);
+  }
+  debris.instanceMatrix.needsUpdate = true;
+  group.add(debris);
+
+  const pts = new Float32Array(count.motes * 3);
+  for (let i = 0; i < count.motes; i++) {
+    placeFn(rand, v);
+    pts[i * 3] = v.x;
+    pts[i * 3 + 1] = v.y;
+    pts[i * 3 + 2] = v.z;
+  }
+  const pGeo = new THREE.BufferGeometry();
+  pGeo.setAttribute('position', new THREE.BufferAttribute(pts, 3));
+  const pMat = new THREE.PointsMaterial({
+    color,
+    map: getSoftDotTexture(),
+    size: 0.22,
+    transparent: true,
+    opacity: 0.9,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  const motes = new THREE.Points(pGeo, pMat);
+  group.add(motes);
+  return { debris, motes, moteMat: pMat };
+}
 
 const AETHER_VERTEX = `
   varying vec2 vUv;
@@ -2020,8 +2147,9 @@ export class ResonancePrism extends Entity {
 // 5. CHRONOS DOME — Localized 0.25x Time-Dilation Sanctuary Field
 // -----------------------------------------------------------------------------
 export class ChronosDome extends Entity {
-  constructor(centerPos, radius = 5.5, channelId = null) {
+  constructor(centerPos, radius = 5.5, channelId = null, opts = {}) {
     super(centerPos);
+    this._opts = opts;
     this.radius = radius;
     this.radiusSq = radius * radius;
     this.channelId = channelId;
@@ -2036,6 +2164,10 @@ export class ChronosDome extends Entity {
   }
 
   _buildMesh() {
+    // Concept sheet "Slow-Motion Arena": iridescent chrono-blob membrane, frozen debris and
+    // motes, a runic floor ring and four Sanctuary anchor monoliths (field generators).
+    // Dormant: monoliths dim, no membrane. Active: the membrane swells out from the centre.
+    const r = this.radius;
     this.mesh = new THREE.Group();
     this.mesh.position.copy(this.position);
 
@@ -2044,7 +2176,10 @@ export class ChronosDome extends Entity {
       uniforms: {
         uTime: { value: 0 },
         uColor: { value: new THREE.Color(pal.chronos) },
+        uCyan: { value: new THREE.Color(CHRONOS_CYAN) },
         uActive: { value: this._activeBlend },
+        uWobble: { value: r * 0.035 },
+        uRadius: { value: r },
       },
       vertexShader: CHRONOS_VERTEX,
       fragmentShader: CHRONOS_FRAGMENT,
@@ -2054,32 +2189,81 @@ export class ChronosDome extends Entity {
       depthWrite: false,
     });
 
-    this.shell = new THREE.Mesh(new THREE.SphereGeometry(this.radius, 28, 20), this.shellMat);
+    this.shell = new THREE.Mesh(new THREE.SphereGeometry(r, 40, 28), this.shellMat);
     this.mesh.add(this.shell);
 
+    // Frozen debris + chronal motes, slowly turning inside the field
+    this.suspension = new THREE.Group();
+    const rand = chronosRand(this.position.x * 3.1 + this.position.z * 7.7 + r);
+    const parts = buildChronalSuspension(this.suspension, rand, { debris: 12, motes: 70 }, (rr, out) => {
+      const u = rr() * 2 - 1;
+      const th = rr() * Math.PI * 2;
+      const rad = r * 0.82 * Math.cbrt(0.15 + rr() * 0.85);
+      const s = Math.sqrt(1 - u * u);
+      out.set(Math.cos(th) * s * rad, Math.abs(u) * rad * 0.9 + 0.3, Math.sin(th) * s * rad);
+    }, CHRONOS_CYAN);
+    this.moteMat = parts.moteMat;
+    this.mesh.add(this.suspension);
+
+    // Runic floor rings on the field's equator plane
     this.ringMat = new THREE.MeshBasicMaterial({
-      color: pal.chronos,
+      color: CHRONOS_CYAN,
       transparent: true,
       opacity: 0.55,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-
-    this.groundRing = new THREE.Mesh(new THREE.TorusGeometry(this.radius, 0.055, 8, 48), this.ringMat);
+    this.groundRing = new THREE.Mesh(new THREE.TorusGeometry(r, 0.05, 6, 64), this.ringMat);
     this.groundRing.rotation.x = Math.PI * 0.5;
     this.groundRing.position.y = 0.06;
-    this.mesh.add(this.groundRing);
+    this.innerRing = new THREE.Mesh(new THREE.TorusGeometry(r * 0.62, 0.035, 6, 48), this.ringMat);
+    this.innerRing.rotation.x = Math.PI * 0.5;
+    this.innerRing.position.y = 0.06;
+    this.mesh.add(this.groundRing, this.innerRing);
 
-    this.orbitRing = new THREE.Mesh(new THREE.TorusGeometry(this.radius * 0.94, 0.032, 8, 42), this.ringMat);
-    this.orbitRing.rotation.x = 0.72;
-    this.mesh.add(this.orbitRing);
+    // Four anchor monoliths just outside the membrane
+    if (!ChronosDome._monolithGeo) {
+      const shaft = new THREE.CylinderGeometry(0.2, 0.32, 2.0, 4, 1);
+      shaft.rotateY(Math.PI * 0.25);
+      shaft.translate(0, 1.0, 0);
+      const cap = new THREE.ConeGeometry(0.22, 0.45, 4);
+      cap.rotateY(Math.PI * 0.25);
+      cap.translate(0, 2.22, 0);
+      const foot = new THREE.BoxGeometry(0.7, 0.24, 0.7);
+      foot.translate(0, 0.12, 0);
+      ChronosDome._monolithGeo = mergeGeometries([shaft.toNonIndexed(), cap.toNonIndexed(), foot.toNonIndexed()], false);
+      ChronosDome._runeFaceGeo = new THREE.PlaneGeometry(0.26, 1.3);
+      ChronosDome._runeFaceGeo.translate(0, 1.05, 0);
+    }
+    this.monolithRuneMat = new THREE.MeshBasicMaterial({
+      color: CHRONOS_CYAN,
+      map: getMonolithRuneTexture(),
+      transparent: true,
+      opacity: 0.3,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.monoliths = new THREE.Group();
+    const stoneMat = getStoneMaterial();
+    for (let i = 0; i < 4; i++) {
+      const ang = Math.PI * 0.25 + (i * Math.PI) / 2;
+      const m = new THREE.Group();
+      m.position.set(Math.cos(ang) * r * 1.04, 0, Math.sin(ang) * r * 1.04);
+      m.rotation.y = -ang - Math.PI * 0.5;
+      const body = new THREE.Mesh(ChronosDome._monolithGeo, stoneMat);
+      body.castShadow = true;
+      const face = new THREE.Mesh(ChronosDome._runeFaceGeo, this.monolithRuneMat);
+      face.position.z = 0.24;
+      m.add(body, face);
+      this.monoliths.add(m);
+    }
+    this.mesh.add(this.monoliths);
   }
 
   setPalette(palette) {
     if (!palette) return;
     this._lastPalette = palette;
     this.shellMat.uniforms.uColor.value.setHex(palette.chronos);
-    this.ringMat.color.setHex(palette.chronos);
   }
 
   containsPoint(pos) {
@@ -2090,33 +2274,19 @@ export class ChronosDome extends Entity {
     return dx * dx + dy * dy + dz * dz <= this.radiusSq;
   }
 
-  update(dt, world, time = 0) {
+  _updateActivation(world) {
     if (world.activePalette && world.activePalette !== this._lastPalette) {
       this.setPalette(world.activePalette);
     }
-
     const nextActive = !this.channelId || world.isChannelActive(this.channelId, this.zoneId);
     if (nextActive !== this.isActive) {
       this.isActive = nextActive;
       this.timeScale = this.isActive ? PHYSICS.CHRONOS_TIME_SCALE : 1.0;
       world.audio.play(this.isActive ? 'chronos_enter' : 'chronos_exit');
     }
+  }
 
-    const targetBlend = this.isActive ? 1.0 : 0.0;
-    this._activeBlend += (targetBlend - this._activeBlend) * Math.min(1, dt * 4.5);
-
-    this.shellMat.uniforms.uTime.value = time;
-    this.shellMat.uniforms.uActive.value = this._activeBlend;
-    this.shell.visible = this._activeBlend > 0.02;
-    this.groundRing.visible = this._activeBlend > 0.02;
-    this.orbitRing.visible = this._activeBlend > 0.02;
-    this.ringMat.opacity = 0.52 * this._activeBlend;
-
-    if (this._activeBlend > 0.02) {
-      this.orbitRing.rotation.y += dt * 0.35;
-      this.orbitRing.rotation.z += dt * 0.18;
-    }
-
+  _updatePlayerInside(world) {
     const pInside = this.containsPoint(world.player.position);
     if (pInside !== this._playerInside) {
       this._playerInside = pInside;
@@ -2125,6 +2295,167 @@ export class ChronosDome extends Entity {
         world.triggerReactiveLine('react_chronos_first');
       }
     }
+  }
+
+  /** Stands each anchor monolith on the highest static floor below it (once). */
+  _settleMonoliths(world) {
+    this._monolithsSettled = true;
+    const colliders = world.physics?.colliders;
+    if (!colliders) return;
+    const p = this.position;
+    for (const m of this.monoliths.children) {
+      const x = p.x + m.position.x;
+      const z = p.z + m.position.z;
+      let best = -Infinity;
+      for (let i = 0; i < colliders.length; i++) {
+        const c = colliders[i];
+        if (!c.solid || c.isHazard || (c.zoneId != null && this.zoneId != null && c.zoneId !== this.zoneId)) continue;
+        const b = c.box;
+        if (x < b.min.x || x > b.max.x || z < b.min.z || z > b.max.z) continue;
+        const top = b.max.y;
+        if (top <= p.y + 0.4 && top >= p.y - this.radius && top > best) best = top;
+      }
+      if (best > -Infinity) m.position.y = best - p.y;
+      else m.visible = false; // nothing to stand on: hide rather than float
+    }
+  }
+
+  update(dt, world, time = 0) {
+    this._updateActivation(world);
+    if (!this._monolithsSettled) this._settleMonoliths(world);
+
+    const targetBlend = this.isActive ? 1.0 : 0.0;
+    this._activeBlend += (targetBlend - this._activeBlend) * Math.min(1, dt * 3.2);
+    const b = this._activeBlend;
+    const visible = b > 0.02;
+
+    this.shellMat.uniforms.uTime.value = time;
+    this.shellMat.uniforms.uActive.value = b;
+    this.shell.visible = visible;
+    this.suspension.visible = visible;
+    // Field expansion: the membrane swells out of the floor ring
+    const grow = 1 - Math.pow(1 - b, 3);
+    this.shell.scale.setScalar(0.3 + 0.7 * grow);
+    this.suspension.scale.setScalar(0.3 + 0.7 * grow);
+    this.moteMat.opacity = 0.85 * b;
+    this.ringMat.opacity = 0.18 + 0.45 * b;
+    this.monolithRuneMat.opacity = 0.22 + 0.78 * b + (visible ? Math.sin(time * 2.1) * 0.08 * b : 0);
+
+    if (visible) {
+      // Everything inside drifts at slow-motion speed
+      this.suspension.rotation.y += dt * 0.05;
+      this.innerRing.rotation.z -= dt * 0.08;
+    }
+
+    this._updatePlayerInside(world);
+  }
+}
+
+/**
+ * Concept sheet "Slow-Motion Field Tunnel": a pure translucent golden-amber energy conduit
+ * (no physical frame). Same time-slowing behaviour as a Chronos Dome, but inside a tube.
+ * Axis runs along local Z by default; `yaw` turns it around Y.
+ */
+export class ChronosTunnel extends ChronosDome {
+  constructor(centerPos, length = 12, radius = 3, channelId = null, yaw = 0) {
+    super(centerPos, radius, channelId, { length, yaw });
+  }
+
+  _buildMesh() {
+    const { length = 12, yaw = 0 } = this._opts || {};
+    this.length = length;
+    this.yaw = yaw;
+    this._axis = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+    this._tmp = new THREE.Vector3();
+    const r = this.radius;
+
+    this.mesh = new THREE.Group();
+    this.mesh.position.copy(this.position);
+    this.mesh.rotation.y = yaw;
+
+    this.shellMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uColor: { value: new THREE.Color(CHRONOS_AMBER) },
+        uActive: { value: this._activeBlend },
+        uRadius: { value: r },
+        uLength: { value: length },
+      },
+      vertexShader: CHRONOS_TUNNEL_VERTEX,
+      fragmentShader: CHRONOS_TUNNEL_FRAGMENT,
+      transparent: true,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const tube = new THREE.CylinderGeometry(r, r, length, 36, Math.max(8, Math.round(length * 2)), true);
+    this.shell = new THREE.Mesh(tube, this.shellMat);
+    this.shell.rotation.x = Math.PI * 0.5; // cylinder Y axis -> local Z
+    this.mesh.add(this.shell);
+
+    // Thickened intake rims at both ends
+    this.ringMat = new THREE.MeshBasicMaterial({
+      color: 0xffc860,
+      transparent: true,
+      opacity: 0.5,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const rimGeo = new THREE.TorusGeometry(r * 1.08, 0.09, 6, 48);
+    this.groundRing = new THREE.Mesh(rimGeo, this.ringMat);
+    this.groundRing.position.z = length * 0.5;
+    this.innerRing = new THREE.Mesh(rimGeo, this.ringMat);
+    this.innerRing.position.z = -length * 0.5;
+    this.mesh.add(this.groundRing, this.innerRing);
+
+    this.suspension = new THREE.Group();
+    const rand = chronosRand(this.position.x * 5.3 + this.position.z * 2.9 + length);
+    const parts = buildChronalSuspension(this.suspension, rand, { debris: 8, motes: 90 }, (rr, out) => {
+      const th = rr() * Math.PI * 2;
+      const rad = r * 0.9 * Math.sqrt(rr());
+      out.set(Math.cos(th) * rad, Math.sin(th) * rad, (rr() - 0.5) * length * 0.95);
+    }, 0xffc35a);
+    this.moteMat = parts.moteMat;
+    this.mesh.add(this.suspension);
+
+    // No monoliths for the tunnel; keep the fields the base update touches.
+    this.monolithRuneMat = { opacity: 0 };
+  }
+
+  setPalette(palette) {
+    if (!palette) return;
+    this._lastPalette = palette; // amber is fixed; it reads in every colour-blind palette
+  }
+
+  containsPoint(pos) {
+    if (!this.isActive) return false;
+    const d = this._tmp.subVectors(pos, this.position);
+    const along = d.dot(this._axis);
+    if (Math.abs(along) > this.length * 0.5) return false;
+    const radSq = d.lengthSq() - along * along;
+    return radSq <= this.radiusSq;
+  }
+
+  update(dt, world, time = 0) {
+    this._updateActivation(world);
+    const targetBlend = this.isActive ? 1.0 : 0.0;
+    this._activeBlend += (targetBlend - this._activeBlend) * Math.min(1, dt * 3.2);
+    const b = this._activeBlend;
+    const visible = b > 0.02;
+    this.shellMat.uniforms.uTime.value = time;
+    this.shellMat.uniforms.uActive.value = b;
+    this.shell.visible = visible;
+    this.suspension.visible = visible;
+    this.groundRing.visible = this.innerRing.visible = visible;
+    this.moteMat.opacity = 0.9 * b;
+    this.ringMat.opacity = 0.5 * b;
+    if (visible) {
+      this.suspension.rotation.z += dt * 0.04;
+      const pulse = 1 + Math.sin(time * 0.9) * 0.025;
+      this.groundRing.scale.setScalar(pulse);
+      this.innerRing.scale.setScalar(2 - pulse);
+    }
+    this._updatePlayerInside(world);
   }
 }
 
