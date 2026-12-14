@@ -1,0 +1,12 @@
+# Files Claude should not read (cto convention; also enforced in .claude/settings.json)
+node_modules/
+dist/
+release/
+package-lock.json
+public/assets/**/*.glb
+public/assets/**/*.mp3
+site/media/
+build/
+tests/ai/reports/
+.claude/sessions/**
+.claude/completions/**

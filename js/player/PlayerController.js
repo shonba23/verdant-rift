@@ -20,6 +20,8 @@ export class PlayerController {
 
     this.hand = new RiftHand(window.innerWidth / Math.max(1, window.innerHeight));
     this.gun = this.hand;
+    this._palmNdc = new THREE.Vector2();
+    this._muzzlePos = new THREE.Vector3();
 
     this.position = new THREE.Vector3(0, 0.1, -3.5);
     this.velocity = new THREE.Vector3();
@@ -341,7 +343,15 @@ export class PlayerController {
 
     const hit = hits[0];
     const isRiftable = Boolean(hit.object.userData.riftable || hit.object.userData.portalable);
-    world.spawnLaserFlash(this._eyePos, hit.point, color);
+    // The shot leaves the gauntlet's palm: find where the palm sits on screen and start the
+    // streak just in front of the camera along that screen ray (falls back to below the eye).
+    let muzzle = null;
+    if (typeof this.hand.getPalmNDC === 'function' && this.hand.getPalmNDC(this._palmNdc)) {
+      this._muzzlePos.set(this._palmNdc.x, this._palmNdc.y, 0.5).unproject(this.camera)
+        .sub(this._eyePos).normalize().multiplyScalar(0.9).add(this._eyePos);
+      muzzle = this._muzzlePos;
+    }
+    world.spawnLaserFlash(muzzle || this._eyePos, hit.point, color, Boolean(muzzle));
 
     if (!isRiftable) {
       world.audio.play('rift_fail');

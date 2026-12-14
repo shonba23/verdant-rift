@@ -328,12 +328,23 @@ export class RenderPipeline {
 
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, preset.maxDpr));
     this.renderer.shadowMap.enabled = this.shadowsEnabled;
+    this.renderer.shadowMap.type = preset.shadowSoft === false ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
     this.renderer.shadowMap.autoUpdate = false;
     this.renderer.shadowMap.needsUpdate = this.shadowsEnabled;
     this._shadowPrimed = false;
+    this._shadowEvery = Math.max(1, Math.round(preset.shadowEvery || 1));
+    this._shadowFrame = 0;
 
     if (sunLight) {
       sunLight.castShadow = this.shadowsEnabled;
+      const size = preset.shadowMapSize || 2048;
+      if (sunLight.shadow.mapSize.x !== size) {
+        sunLight.shadow.mapSize.set(size, size);
+        if (sunLight.shadow.map) {
+          sunLight.shadow.map.dispose();
+          sunLight.shadow.map = null;
+        }
+      }
     }
 
     // Pixel ratio feeds the rift target size
@@ -438,6 +449,14 @@ export class RenderPipeline {
    * Must be called AFTER `renderRifts()` so portal passes never trigger shadow re-renders.
    */
   armSinglePassShadowUpdate() {
+    // Cheap-shadow presets refresh the map only every Nth frame (always on the first one)
+    const every = this._shadowEvery || 1;
+    this._shadowFrame = (this._shadowFrame || 0) + 1;
+    if (this.shadowsEnabled && this._shadowPrimed && every > 1 && this._shadowFrame % every !== 0) {
+      this.renderer.shadowMap.needsUpdate = false;
+      this.metrics.shadowUpdatesLastFrame = 0;
+      return;
+    }
     if (this.shadowsEnabled) {
       this.renderer.shadowMap.needsUpdate = true;
       this.metrics.shadowUpdatesLastFrame = 1;
