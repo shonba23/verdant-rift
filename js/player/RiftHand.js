@@ -13,9 +13,9 @@ const DAMAGE_CRIMSON = 0xff3b30;
 // Pose data for public/assets/models/rift_hand.glb (measured from the mesh: wrist centre,
 // wrist->fingertip axis, back-of-hand direction, palm centre; all in raw model units).
 // `scale` and `mount` place it in the viewmodel rig (metres, rig-local).
-// The Meshy "Arcane Gauntlet of the Azure Core" is modelled upright (fingers +Y), back of the
-// hand toward +Z, as a LEFT hand. `mirrorX: true` flips it into a right-hand shape; shon asked for
-// the hand mirrored in place (15 Dec), so it is drawn unflipped at the same spot on screen.
+// shon's Meshy "Rift Gauntlet" (15 Dec, from the Rift Gauntlet (Right Hand) sheets) is modelled
+// upright (fingers +Y), back of the hand toward +Z, as a RIGHT hand (thumb on -X), with its own
+// carved vambrace, so it is drawn unflipped and its forearm is kept (`ownForearm`).
 // Which hand the player holds the gauntlet in. 'left' mirrors the whole viewmodel rig (see constructor).
 export const HAND_SIDE = 'right';
 
@@ -25,6 +25,9 @@ export const CUSTOM_MODEL_FRAME = {
   dorsal: [0.0, 0.0, 1.0],
   palm: [0.0, 0.32, -0.06],
   mirrorX: false,
+  ownForearm: true,
+  // [centre x, centre z, radius, top y] in model units, under the model's cuff
+  sleeve: [0.06, -0.01, 0.27, -0.82],
   scale: 0.175,
   mount: [0.0, -0.006, 0.068],
   // Relaxed "ready" hand low in the right corner, fingers reaching forward-left, forearm leaving
@@ -1006,7 +1009,7 @@ export class RiftHand {
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvArmY = position.y;');
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', `#include <common>\nuniform vec3 uRimColor;\nuniform float uRimStrength;\nvarying float vArmY;`)
-        .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\nif ( vArmY < ${ARM_CUT_Y.toFixed(4)} ) discard;`)
+        .replace('#include <clipping_planes_fragment>', F.ownForearm ? '#include <clipping_planes_fragment>' : `#include <clipping_planes_fragment>\nif ( vArmY < ${ARM_CUT_Y.toFixed(4)} ) discard;`)
         .replace('#include <emissivemap_fragment>', [
           '#include <emissivemap_fragment>',
           veinGlow,
@@ -1014,7 +1017,7 @@ export class RiftHand {
           `totalEmissiveRadiance += uRimColor * pow(vRim, 4.0) * uRimStrength * ${texturedSource ? '0.08' : '1.0'};`,
         ].join('\n'));
     };
-    armorMat.customProgramCacheKey = () => (texturedSource ? 'riftHandRimVeinsArm' : 'riftHandRimArm');
+    armorMat.customProgramCacheKey = () => (texturedSource ? 'riftHandRimVeins' : 'riftHandRim') + (F.ownForearm ? '' : 'Arm');
     this._customRingMat = ringMat;
 
     for (let i = 0; i < meshes.length; i++) {
@@ -1029,13 +1032,26 @@ export class RiftHand {
     }
     // Forearm from the Rift Hand sheet: verdigris bronze vambrace + sleeve, same model space
     // (built in the flipped hand's space, so it follows the hand's mirroring)
-    const vambrace = buildRiftVambrace({
-      geo: (g) => this._trackGeo(g),
-      mat: (m) => this._trackMat(m),
-      tex: (t) => this._trackTex(t),
-    });
-    if (!F.mirrorX) vambrace.scale.x = -1;
-    inner.add(vambrace);
+    if (!F.ownForearm) {
+      const vambrace = buildRiftVambrace({
+        geo: (g) => this._trackGeo(g),
+        mat: (m) => this._trackMat(m),
+        tex: (t) => this._trackTex(t),
+      });
+      if (!F.mirrorX) vambrace.scale.x = -1;
+      inner.add(vambrace);
+    } else if (F.sleeve) {
+      // A dark sleeve from inside the model's own cuff on out of frame, so the arm never ends in
+      // mid-air during the bigger moves.
+      const [cx, cz, r, yTop] = F.sleeve;
+      const sleeveGeo = this._trackGeo(new THREE.CylinderGeometry(r, r * 1.2, 2.6, 16, 1, true));
+      sleeveGeo.translate(cx, yTop - 1.3, cz);
+      const sleeve = new THREE.Mesh(sleeveGeo, this._trackMat(new THREE.MeshStandardMaterial({
+        color: 0x1c1916, roughness: 0.92, metalness: 0.0,
+      })));
+      sleeve.frustumCulled = false;
+      inner.add(sleeve);
+    }
 
     // Palm centre (model space) drives where the cast orb, magic circle and sparks ignite
     const palm = new THREE.Vector3().fromArray(F.palm).applyMatrix4(basis).multiplyScalar(F.scale).add(inner.position);

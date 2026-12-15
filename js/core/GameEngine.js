@@ -194,8 +194,6 @@ export class GameEngine {
     this.ui = new UIManager();
     this.voice = new VoiceManager(this.audio, this.ui);
     this.player = new PlayerController(this.camera, this.canvas);
-    // First-person gauntlet: the Rift Gauntlet (Right Hand) from shon's 15 Dec sheets (RiftGauntlet.js)
-    this.player.gun?.useSheetGauntlet?.();
 
     this.player.input = this.input;
     this._applyComfortToPlayer();
