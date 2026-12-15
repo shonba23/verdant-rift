@@ -6,18 +6,30 @@ import { buildZone } from './level-helpers.js';
 describe('sanctuary architecture is visual only', () => {
   for (const z of [0, 1, 2, 5, 12, 18]) {
     it(`zone ${z}: decorations are not collision or raycast targets`, () => {
-      const { physics, zone } = buildZone(z);
+      const { physics, zone, world } = buildZone(z);
       const hitMeshes = new Set([...physics.raycastMeshes, ...physics.laserMeshes]);
       const decorative = [];
       zone.group.traverse((o) => {
         if (o.isMesh && o.userData.decorative) decorative.push(o);
       });
+      const water = decorative.filter(m => m.material === world.textures.get('cascade'));
+      expect(water).toHaveLength(z < 3 ? 1 : 0);
       for (const m of decorative) expect(hitMeshes.has(m)).toBe(false);
       for (const c of physics.colliders) {
         if (c.mesh) expect(c.mesh.userData.decorative).not.toBe(true);
       }
     });
   }
+
+  it('keeps the first spawn centered, in range of the offset shrine and facing a clear aisle', () => {
+    const { zone } = buildZone(0);
+    const shrine = zone.wayshrines[0];
+    expect(zone.spawnPos.x).toBe(0);
+    expect(zone.spawnPos.z).toBeCloseTo(-2.6);
+    expect(zone.spawnYaw).toBe(0);
+    expect(shrine.position.x).toBeLessThan(-1);
+    expect(shrine.position.distanceTo(zone.spawnPos)).toBeLessThan(shrine.activationRadius);
+  });
 
   it('room shells use the sanctuary wall panel and floor tile', () => {
     const { zone, world } = buildZone(0);
