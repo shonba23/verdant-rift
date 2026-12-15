@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { COLORS, getActivePalette } from '../core/Constants.js';
 import { buildRiftVambrace, ARM_CUT_Y } from './RiftVambrace.js';
+import { buildRiftGauntlet, WRIST as SHEET_WRIST, PALM as SHEET_PALM } from './RiftGauntlet.js';
 
 const SPARK_COUNT = 28;
 const MOTE_COUNT = 26;
@@ -923,7 +924,7 @@ export class RiftHand {
    * Any other GLB still works: unknown materials just get the obsidian treatment.
    */
   setCustomModel(glbRoot) {
-    if (!glbRoot) return;
+    if (!glbRoot || this._sheetGauntlet) return;
     const meshes = [];
     glbRoot.traverse((o) => { if (o.isMesh && o.geometry) meshes.push(o); });
     if (meshes.length === 0) return;
@@ -1063,6 +1064,68 @@ export class RiftHand {
     this.proceduralPivot.visible = false;
     // Keep the living magic on the sculpted gauntlet: the glowing rune band floats just outside
     // the model's gold ring (same wrist centre, ring axis = rig Z), and motes orbit the hand.
+    if (this._wristBandGroup) {
+      this._wristBandGroup.visible = true;
+      this._wristBandGroup.position.fromArray(F.mount);
+      this._wristBandGroup.scale.set(1.15, 1.15, 0.62);
+    }
+    this._buildIdleMotes(pivot, F.mount);
+    this.rig.add(pivot);
+  }
+
+  /**
+   * Swaps in the Rift Gauntlet (Right Hand) from shon's 15 Dec sheets (RiftGauntlet.js): verdigris
+   * bronze fingers, glowing diamond knuckle runes, crystal core, leather palm, carved stone
+   * vambrace. Same place on screen and same poses as the sculpted GLB it replaces; its fingers
+   * and thumb are real pivots, so the idle curl / cast splay animation drives them.
+   */
+  useSheetGauntlet() {
+    const built = buildRiftGauntlet({
+      geo: (g) => this._trackGeo(g),
+      mat: (m) => this._trackMat(m),
+      tex: (t) => this._trackTex(t),
+    });
+    const F = CUSTOM_MODEL_FRAME;
+    const pivot = new THREE.Group();
+    pivot.name = 'RiftHandSheetGauntlet';
+    pivot.add(built.group);
+    // Wrist lands where the sculpted gauntlet's wrist sat
+    // (a touch larger than modelled, to fill the frame like the sculpt did)
+    const k = 1.15;
+    built.group.scale.setScalar(k);
+    built.group.position.set(F.mount[0] - SHEET_WRIST[0] * k, F.mount[1] - SHEET_WRIST[1] * k, F.mount[2] - SHEET_WRIST[2] * k);
+
+    this._fingerPivots = built.fingerPivots;
+    this._thumbPivot = built.thumbPivot;
+    this._sheetGlowMat = built.glowMat;
+    this._sheetCrystalMat = built.crystalMat;
+    this._customArmorMat = null;
+    this._customRingMat = null;
+    this._rimUniforms = null;
+    this._customTextured = true;
+
+    const palm = new THREE.Vector3().fromArray(SHEET_PALM).multiplyScalar(k).add(built.group.position);
+    for (const o of [this._castOrb, this._castRing, this._sparkPoints]) {
+      if (o) o.position.copy(palm);
+    }
+    if (this._palmCircle) {
+      this._palmCircle.position.copy(palm);
+      this._palmCircle.position.y -= 0.035;
+      this._palmCircle.rotation.set(-Math.PI * 0.5, 0, 0);
+    }
+    if (this._sparkPoints) this._sparkPoints.rotation.set(-Math.PI * 0.5, 0, 0);
+    if (this._castOrb) this._castOrb.position.y -= 0.03;
+
+    this._idlePos.fromArray(F.idlePos);
+    this._idleRot.set(F.idleRot[0], F.idleRot[1], F.idleRot[2], 'YXZ');
+    this._channelPos.fromArray(F.channelPos);
+    this._channelRot.set(F.channelRot[0], F.channelRot[1], F.channelRot[2], 'YXZ');
+
+    if (this._customPivot) this.rig.remove(this._customPivot);
+    this._customPivot = pivot;
+    this._customModelAttached = true;
+    this._sheetGauntlet = true;
+    this.proceduralPivot.visible = false;
     if (this._wristBandGroup) {
       this._wristBandGroup.visible = true;
       this._wristBandGroup.position.fromArray(F.mount);
@@ -1480,6 +1543,17 @@ export class RiftHand {
       if (this._customRingMat) {
         this._customRingMat.emissiveIntensity = 1.9 + 0.35 * Math.sin(this._elapsed * 2.6 + 1.2) + glowBoost * 0.8 + cSmooth * 1.0 + this._castFlash * 1.8 + this._transitPulse * 1.5;
       }
+    }
+
+    // Sheet gauntlet: knuckle runes and crystal core glow in the colour of the rift about to be cast
+    if (this._sheetGlowMat) {
+      const breath = 0.35 * (0.5 + 0.5 * Math.sin(this._elapsed * 2.1));
+      this._sheetGlowMat.emissive.copy(this._chargeColor);
+      this._sheetGlowMat.emissiveIntensity = 0.55 + breath * 0.6 + glowBoost * 0.35 + (this._aimValid ? 0.2 : 0) + cSmooth * 0.5 + this._castFlash * 1.2 + this._idleFlare * 0.6;
+    }
+    if (this._sheetCrystalMat) {
+      this._sheetCrystalMat.emissive.copy(this._white).lerp(this._chargeColor, 0.55);
+      this._sheetCrystalMat.emissiveIntensity = 0.3 + glowBoost * 0.3 + cSmooth * 0.6 + this._castFlash * 1.4;
     }
 
     // Pulse dorsal gold sigil brighter on cast / aiming at Moonstone
