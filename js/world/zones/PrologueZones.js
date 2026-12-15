@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { buildGarden } from '../PrologueGardens.js';
 import { ZoneBuilder } from '../ZoneBuilder.js';
 import {
   RunicRelic,
@@ -91,11 +92,14 @@ ZoneBuilder.registerZone(0, {
   },
 
   buildEntities(ctx) {
-    ctx.addWayshrine(0, 0, -4.6, {
-      spawnOffset: new THREE.Vector3(0, 0.1, 2.0),
+    // Keep the original spawn and leave the view through the clerestory clear.
+    const shrine = ctx.addWayshrine(-1.9, 0, -5.1, {
+      spawnOffset: new THREE.Vector3(1.9, 0.1, 2.5),
       spawnYaw: 0,
       activationRadius: 3.2,
     });
+
+    shrine.mesh.rotation.y = Math.atan2(1.9, 2.5);
 
     // Runic Relic perched atop the West Balcony plinth (top at y = 3.92)
     ctx.add(new RunicRelic(ctx.vec(-7.2, 3.98, -22.5), ctx.world.textures, ctx.world.assets), 'cubes');
@@ -116,7 +120,16 @@ ZoneBuilder.registerZone(0, {
 
   buildForest(ctx) {
     ctx.forest({ w: 20, h: 11.5, d: 30, floorY: 0, hasFerns: true, treeCount: 22 });
+    buildGarden(ctx, {
+      springs: [[0.95, -11.2]],
+      beds: [[-3.6, 0, -4.8, 1.3, 1.4], [-2, 0, -5.6, 1.5, 0.6],
+        [-5, 0, -10.68, 6, 0.7], [5.4, 0, -10.64, 5.8, 0.85],
+        [4, 0, -14, 1, 1.6], [-4, 0, -20, 1, 1.4]],
+      ledges: [[-3.35, 5.25, -10.99, 9.3, 1.65], [5.4, 2.52, -10.98, 4.35, 2.05],
+        [-6.8, 3.4, -19.48, 5.6, 2.6], [6.8, 3.4, -13.28, 5.6, 2.1]],
+    });
     ctx.heroRays([
+      { x: -1.9, y: 4.5, z: -8.4, w: 3.8, h: 12, ry: 0.1, rz: 0.46 },
       { x: 4.2, y: 6.2, z: -15.5, w: 5.4, h: 15.0, ry: 0.25, rz: -0.26 },
       { x: -3.8, y: 6.4, z: -22.5, w: 5.6, h: 15.5, ry: -0.22, rz: -0.25 },
     ]);
@@ -265,6 +278,13 @@ ZoneBuilder.registerZone(1, {
 
   buildForest(ctx) {
     ctx.forest({ w: 22, h: 15.0, d: 38, floorY: -6.5, hasFerns: false, treeCount: 28 });
+    buildGarden(ctx, {
+      // Water drains off the island into the mire, away from both plunge wells.
+      falls: [[-4.5, -10.92, 2.36, -6.7, 1.7], [2.4, -10.92, 2.36, -6.7, 1.05]],
+      beds: [[-8.8, 0, -6.6, 3, 1.1], [-5.5, 2.4, -16.3, 0.7, 2.8],
+        [3.7, 2.4, -16.3, 0.7, 2.5], [-8, 0, -29, 4, 1.3], [8, 0, -29, 4, 1.3]],
+      ledges: [[-0.8, 2.39, -11.16, 10.3, 2.5], [0, 0, -28, 20, 3.8]],
+    });
     ctx.heroRays([
       { x: 0.0,  y: 7.4, z: -13.5, w: 7.2, h: 20.5, ry: 0.22, rz: -0.28 },
       { x: -3.0, y: 7.6, z: -22.5, w: 7.0, h: 20.5, ry: -0.24, rz: -0.26 },
@@ -422,6 +442,12 @@ ZoneBuilder.registerZone(2, {
 
   buildForest(ctx) {
     ctx.forest({ w: 22, h: 12.5, d: 28, floorY: 0, hasFerns: true, treeCount: 26 });
+    buildGarden(ctx, {
+      springs: [[-3.05, -10.2], [3.05, -10.2]],
+      beds: [[-8, 0, -9.7, 3.5, 0.65], [8, 0, -9.7, 3.5, 0.65],
+        [-5.8, 0, -27, 4, 1], [5.8, 0, -27, 4, 1]],
+      ledges: [[-6.5, 4.85, -10, 7.5, 1.8], [6.5, 4.85, -10, 7.5, 1.8]],
+    });
     ctx.heroRays([
       { x: 0.0,  y: 5.6, z: -29.6, w: 5.8, h: 15.0, ry: 0.12, rz: -0.22 },
       { x: -1.8, y: 6.0, z: -34.5, w: 6.4, h: 15.5, ry: -0.22, rz: -0.26 },

@@ -185,6 +185,9 @@ export class ZoneBuilder {
         ZoneBuilder.buildCorridor(zone, world, cfg);
       },
 
+      fernCluster: () => ZoneBuilder._createFernClusterGeometry(),
+      grassCluster: () => ZoneBuilder._createTallGrassClusterGeometry(),
+
       forest(cfg) {
         ZoneBuilder.buildForestBackdrop(zone, world, cfg);
       },

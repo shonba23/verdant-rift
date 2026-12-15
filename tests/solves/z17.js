@@ -11,7 +11,10 @@ const o0=bot.wx(0,0,0); say('segs', JSON.stringify(br[0].segments.filter(g=>g.me
 bot.walkTo(0, -6.5, {maxSec:5}); say('pre', I().local); bot.walkTo(0, -6.6, {maxSec:2}); bot.face(0,1.6,-12); const tr=[]; for(let i=0;i<70;i++){ bot.tick({f:1, jump:i===0}); if(i%5===0) tr.push(I().local.join(',')+(bot.P.grounded?'G':'')); } say('trace', tr.join(' | ')); bot.settle(); say('slab', I().local); bot.walkTo(0, -12.3, {maxSec:3}); bot.settle(); say('off slab', I().local); bot.state.sneak = true; await swalk(0, -13); say('bridge', I().local);
 await swalk(0, -17.8); bot.face(0,1.6,-25); for(let i=0;i<90;i++){ bot.tick({f:1, jump:i===0}); } bot.settle();
 say('island', I().local, I().hp);
-await swalk(-1.5, -23.0); await swalk(-1.5, -30.0); await swalk(-4.6, -31.5);
+// Clear the west edge of the landing screen before moving north.
+await swalk(-2.6, -21.35);
+await swalk(-2.6, -23.45);
+await swalk(-1.5, -23.45); await swalk(-1.5, -30.0); await swalk(-4.6, -31.5);
 if (!bot.grab(-6.8, 0.58, -31.0)) return 'FAIL grab r1 ' + JSON.stringify(I());
 say('r1', I().local, I().hp);
 await swalk(-1.5, -30.0); await swalk(3.0, -30.5);

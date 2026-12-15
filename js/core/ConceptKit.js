@@ -396,7 +396,9 @@ export function getSoftDotTexture() {
     g.addColorStop(1, 'rgba(255,255,255,0)');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, 64, 64);
-    return texture(c, { repeat: false });
+    const dot = texture(c, { repeat: false });
+    dot.userData.shared = true;
+    return dot;
   });
 }
 

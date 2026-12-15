@@ -212,6 +212,7 @@ export class TextureFactory {
     this._materials.set('trimMetal', this._createWeatheredBronzeMaterial(false));
     this._materials.set('bronze', this._createWeatheredBronzeMaterial(true));
     this._materials.set('astrolabeGold', this._createAstrolabeGoldMaterial());
+    this._materials.set('cascade', this._createCascadeMaterial());
     this._materials.set('moss', this._createLushMossMaterial());
     this._materials.set('vine', this._createHangingVineMaterial());
     this._materials.set('glass', this._createCrystalGlassMaterial());
@@ -248,6 +249,38 @@ export class TextureFactory {
     for (const mat of this._materials.values()) {
       mat.userData.shared = true;
     }
+  }
+
+  // A single animated sheet per spillway. Reuse the water clock so pausing
+  // and zone changes don't need a separate animation loop.
+  _createCascadeMaterial() {
+    return new THREE.ShaderMaterial({
+      uniforms: { clockTime: this._waterTime },
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
+      vertexShader: `
+        varying vec2 flowUV;
+        void main() {
+          flowUV = uv;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }`,
+      fragmentShader: `
+        varying vec2 flowUV;
+        uniform float clockTime;
+        void main() {
+          float y = flowUV.y;
+          float t = clockTime * 2.3 + 5.0 * y;
+          float x = flowUV.x + 0.009 * sin(t * 3.0 + flowUV.x * 14.0);
+          float edge = smoothstep(0.0, 0.12, min(x, 1.0 - x));
+          float ribbons = sin(57.0*x + sin(t)) * sin(103.0*x - cos(t*1.7));
+          float glint = pow(max(0.0, sin(184.0*x + sin(t*4.0))), 6.0);
+          float foam = 1.0 - smoothstep(0.0, 0.13 + ribbons*0.07, y);
+          float light = clamp(0.34 + 0.32*ribbons + 0.35*glint + foam, 0.0, 1.0);
+          vec3 water = mix(vec3(0.055,0.26,0.27), vec3(0.87,1.0,0.95), light);
+          gl_FragColor = vec4(water, edge * (0.47 + 0.5*light));
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    });
   }
 
   _createShuttleDeckMaterial() {

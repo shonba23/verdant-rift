@@ -915,7 +915,13 @@ export class GameEngine {
     };
 
     this.ui.onContinue = () => this.continueJourney();
-    this.ui.onNewJourney = () => this.startNewJourney();
+    // UIManager calls this only after confirming any existing save can be reset.
+    this.ui.onNewJourney = () => {
+      if (!this.polish) return this.startNewJourney();
+      if (this.polish.cinematic.active) return;
+      this._unlockAllAudio();
+      this.polish.playIntro({ enterPrologueAfter: true });
+    };
     this.ui.onStartZone = (idx) => this.startAtZone(idx);
     this.ui.onResume = () => this.resumeGame();
     this.ui.onReturnToWayshrine = () => this.returnToWayshrine();
