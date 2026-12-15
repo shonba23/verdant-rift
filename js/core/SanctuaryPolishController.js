@@ -488,29 +488,6 @@ export class SanctuaryPolishController {
   }
 
   _bindMenuInterceptors() {
-    this._onDocumentClickCapture = (e) => {
-      if (this.cinematic.active || this._isShuttingDown) return;
-      const btn = e.target?.closest?.('button');
-      if (!btn || btn.id?.startsWith('vr-')) return;
-
-      const label = (btn.textContent || '').trim().toLowerCase();
-      if (
-        label === 'new journey' ||
-        label === 'begin journey' ||
-        label === 'start new journey'
-      ) {
-        const inModal = btn.closest('#vr-quit-modal, .modal, [role="dialog"]');
-        if (inModal) return;
-
-        e.preventDefault();
-        e.stopImmediatePropagation();
-
-        // Unlock Web Audio & Voice cleanly inside the real user click gesture
-        this.engine._unlockAllAudio?.();
-        this.playIntro({ enterPrologueAfter: true });
-      }
-    };
-
     // Track `[ESC]` presses during the intro so async PointerLock drops on ESC-skip
     // never trigger GameEngine's Pause Menu popup right on top of P1!
     this._onKeyDownCapture = (e) => {
@@ -559,7 +536,6 @@ export class SanctuaryPolishController {
       }
     };
 
-    document.addEventListener('click', this._onDocumentClickCapture, true);
     window.addEventListener('keydown', this._onKeyDownCapture, true);
     document.addEventListener('pointerlockchange', this._onPointerLockChangeCapture, true);
     window.addEventListener('keydown', this._onKeyDownPassive, false);
@@ -1211,7 +1187,6 @@ export class SanctuaryPolishController {
     this._introSession = null;
     document.body.classList.remove('vr-cinematic-playing', 'vr-resting-active');
 
-    document.removeEventListener('click', this._onDocumentClickCapture, true);
     window.removeEventListener('keydown', this._onKeyDownCapture, true);
     document.removeEventListener('pointerlockchange', this._onPointerLockChangeCapture, true);
     window.removeEventListener('keydown', this._onKeyDownPassive, false);

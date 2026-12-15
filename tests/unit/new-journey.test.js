@@ -1,0 +1,30 @@
+import { expect, it, vi } from 'vitest';
+import markup from '../../index.html?raw';
+import { UIManager } from '../../js/ui/UIManager.js';
+import { GameEngine } from '../../js/core/GameEngine.js';
+import { SanctuaryPolishController } from '../../js/core/SanctuaryPolishController.js';
+
+it('waits for confirmation before starting an intro that will reset progress', () => {
+  document.body.innerHTML = new DOMParser().parseFromString(markup, 'text/html').body.innerHTML;
+  const ui = new UIManager();
+  const polish = { cinematic: { active: false }, playIntro: vi.fn() };
+  const engine = { ui, player: {}, audio: { play: vi.fn() }, polish, _unlockAllAudio: vi.fn(), startNewJourney: vi.fn() };
+  polish.engine = engine;
+  GameEngine.prototype._wireUICallbacks.call(engine);
+  SanctuaryPolishController.prototype._bindMenuInterceptors.call(polish);
+  ui._hasSave = true;
+  ui.btnNewJourney.click();
+  expect(polish.playIntro).not.toHaveBeenCalled();
+  expect(ui.elModalConfirm.classList.contains('hidden')).toBe(false);
+  ui.btnConfirmCancel.click();
+  expect(ui.elModalConfirm.classList.contains('hidden')).toBe(true);
+  expect(polish.playIntro).not.toHaveBeenCalled();
+  ui.btnNewJourney.click();
+  ui.btnConfirmAccept.click();
+  expect(polish.playIntro).toHaveBeenCalledTimes(1);
+  expect(polish.playIntro).toHaveBeenCalledWith({ enterPrologueAfter: true });
+  expect(engine.startNewJourney).not.toHaveBeenCalled();
+  ui._hasSave = false;
+  ui.btnNewJourney.click();
+  expect(polish.playIntro).toHaveBeenCalledTimes(2);
+});

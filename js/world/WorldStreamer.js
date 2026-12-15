@@ -821,7 +821,9 @@ export class WorldStreamer {
     const disposedTexs = new Set();
 
     zone.group.traverse((obj) => {
-      if (!obj.isMesh) return;
+      if (!obj.isMesh && !obj.isPoints) return;
+      // Instance attributes are owned by the batch, even when its geometry is shared.
+      if (obj.isInstancedMesh) obj.dispose();
       if (obj.geometry && !protectedGeos.has(obj.geometry) && !disposedGeos.has(obj.geometry)) {
         obj.geometry.dispose();
         disposedGeos.add(obj.geometry);
@@ -832,7 +834,7 @@ export class WorldStreamer {
         if (!mat || mat.userData?.shared || disposedMats.has(mat)) continue;
         for (let s = 0; s < TEXTURE_SLOTS.length; s++) {
           const tex = mat[TEXTURE_SLOTS[s]];
-          if (tex && !disposedTexs.has(tex)) {
+          if (tex && !tex.userData?.shared && !disposedTexs.has(tex)) {
             tex.dispose();
             disposedTexs.add(tex);
           }
@@ -1428,4 +1430,4 @@ export class WorldStreamer {
 
     this._updateTransientVFX(dt);
   }
-}
+}

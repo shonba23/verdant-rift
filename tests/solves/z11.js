@@ -27,14 +27,18 @@ for (let i = 0; i < 3000 && !(Math.abs(sx(s1)) < 1.0); i++) { if (i % 600 === 59
 bot.chase(() => [sx(s1), -15.8], 1.5, { jump: true, tol: 0.5 });
 await bot.pause(150); say('on s1?', bot.info().local, loc(s1));
 if (Math.abs(bot.info().local[2] + 15.8) > 2) return 'FAIL: board s1 ' + JSON.stringify(bot.info());
-// Jump to Shuttle #2 when it passes over/near us.
-// Stand still while riding: Blooms only react to your own movement, not the shuttle's.
-// Leap north when Shuttle #2 will be under us on landing (~0.35 s later).
-let prevX2 = sx(s2), hopped = false;
+// Predict the second shuttle at landing, including reversals during the jump.
+// Two times the launch speed divided by gravity gives the same-height flight time.
+const flight = 2 * 9.8 / 24;
+let hopped = false;
 for (let i = 0; i < 8000 && !hopped; i++) {
   if (i % 600 === 599) await bot.pause(30);
-  bot.step(1); if (bot.P.hp < 95) { prevX2 = sx(s2); continue; } const x2 = sx(s2), v2 = (x2 - prevX2) * 120; prevX2 = x2;
-  if (Math.abs(x2 + v2 * 0.35 - bot.info().local[0]) < 0.6 && Math.abs(v2) > 1) {
+  bot.step(1);
+  if (bot.P.hp < 95) continue;
+  const phase = (s2.phase + flight * s2.speed) % 2;
+  const t = 1 - Math.abs(phase - 1);
+  const landingX = s2.startPos.x + (s2.endPos.x - s2.startPos.x) * t;
+  if (Math.abs(landingX - bot.P.position.x) < 0.45) {
     const zx = bot.info().local[0];
     bot.walkTo(zx, -23.0, { maxSec: 0.5, jump: true, tol: 0.1 }); hopped = true;
   }
@@ -47,16 +51,21 @@ bot.walkTo(bot.info().local[0], -26.9, { maxSec: 0.8, jump: true, tol: 0.1 }); b
 await bot.pause(150); say('pier', bot.info().local, bot.info().hp);
 if (bot.info().local[2] > -25.8) return 'FAIL: pier ' + JSON.stringify(bot.info());
 // Long sneaks run in chunks so the page can collect garbage between them.
-const aw = async (x, z, opts = {}) => { for (let n = 0; n < 60; n++) { const r = bot.walkTo(x, z, { ...opts, maxSec: 1 }); if (r.ok) return r; await bot.pause(30); } return bot.info(); };
+const aw = async (x, z, opts = {}) => { for (let n = 0; n < 8; n++) { const r = bot.walkTo(x, z, { ...opts, maxSec: 1 }); if (r.ok) return r; await bot.pause(30); } return bot.info(); };
 const blooms = () => bot.W.turrets.filter(t => t.zoneId === bot.W.activeZone.zoneId);
 const uproot = async (bx, bz, fx, fz) => { await aw(fx, fz, { tol: 0.25 }); bot.settle(1); bot.interact(bx, 0.9, bz); bot.wait(0.5); };
 bot.state.sneak = true;
+// Go around the arrival screen, then between the eastern pillar and the screen.
+await aw(2.65, -27.0);
+await aw(2.65, -33.4);
 await aw(1.2, -33.4);
 await uproot(-6.8, -31.8, -7.6, -32.9);
 await uproot(6.8, -31.8, 7.6, -32.9);
 await bot.pause(150); say('blooms', JSON.stringify(blooms().map(t => [loc(t), t.tipped])), bot.info().hp);
 bot.state.sneak = false;
+bot.walkTo(-8.5, -33.2, { maxSec: 4 });
 if (!bot.grab(-9.2, 0.58, -30.5)) return 'FAIL: grab relic 2';
+bot.walkTo(-8.5, -33.2, { maxSec: 2 });
 bot.walkTo(0, -33.0, { maxSec: 6 }); bot.walkTo(7.0, -33.0, { maxSec: 6 });
 await bot.pause(150); say('chronos2', bot.dropAt(9.2, -30.5, 0)); bot.wait(0.5);
 if (!bot.info().buttons.includes('c5a_chronos_2:1')) return 'FAIL: chronos 2 ' + JSON.stringify(bot.info());
@@ -76,7 +85,9 @@ await bot.pause(150); say('bloom4', JSON.stringify(blooms().map(t => [loc(t), t.
 const prism = bot.W.prisms.find(p => p.zoneId === bot.W.activeZone.zoneId);
 const aim = (pr, tx, tz) => { const o = bot.wx(0, 0, 0); const dx = tx + o.x - pr.position.x, dz = tz + o.z - pr.position.z; pr.rotateBy(Math.atan2(-dx, -dz) - pr.yaw, bot.W); };
 if (!bot.grab(8.2, 4.18, -47.2)) return 'FAIL: grab prism';
-bot.walkTo(4.0, -47.6, { maxSec: 20 });
+// Carry the prism around the east pillar before turning toward the emitter.
+await aw(6.0, -49.3);
+await aw(5.0, -49.3);
 await bot.pause(150); say('prism', bot.dropAt(3.0, -49.2, 3.6)); bot.wait(0.3);
 aim(prism, -11.55, -52.8); bot.wait(3.0);
 await bot.pause(150); say('stage3', bot.info().receivers, JSON.stringify(blooms().map(t => [loc(t), t.tipped])), bot.info().hp);

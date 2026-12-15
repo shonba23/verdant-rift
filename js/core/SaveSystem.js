@@ -337,12 +337,17 @@ import {
       };
     }
   
+    _isJourney(data) {
+      return data && Array.isArray(data.unlockedZones) &&
+        data.unlockedZones.some(index => this._isValidZoneIndex(index));
+    }
+
     _tryParseKey(storageKey) {
       try {
         const raw = localStorage.getItem(storageKey);
         if (!raw) return null;
         const parsed = JSON.parse(raw);
-        return parsed && typeof parsed === 'object' ? parsed : null;
+        return this._isJourney(parsed) ? parsed : null;
       } catch (_) {
         return null;
       }
@@ -409,10 +414,10 @@ import {
         if (!payload || payload.length < 20) return false;
   
         // Snapshot previous valid primary into backup slot before writing new state
-        const prevPrimary = localStorage.getItem(STORAGE_KEYS.JOURNEY_SAVE);
-        if (prevPrimary && prevPrimary.startsWith('{')) {
+        const prevPrimary = this._tryParseKey(STORAGE_KEYS.JOURNEY_SAVE);
+        if (prevPrimary) {
           try {
-            localStorage.setItem(BACKUP_STORAGE_KEY, prevPrimary);
+            localStorage.setItem(BACKUP_STORAGE_KEY, JSON.stringify(prevPrimary));
           } catch (_) {
             // Ignore backup quota overflow; primary write takes priority
           }
@@ -611,7 +616,7 @@ import {
     addPlaytime(dt) {
       if (dt > 0) {
         this.getActiveJourney().journeyTimeSec += dt;
-        this._dirty = true;
+        if (!this._isShowcaseMode) this._dirty = true;
       }
     }
   
@@ -620,7 +625,7 @@ import {
      */
     recordRiftCast() {
       this.getActiveJourney().riftsCast += 1;
-      this._dirty = true;
+      if (!this._isShowcaseMode) this._dirty = true;
     }
   
     /**
@@ -629,7 +634,7 @@ import {
     recordDeath() {
       const j = this.getActiveJourney();
       j.deaths = (j.deaths || 0) + 1;
-      this._dirty = true;
+      if (!this._isShowcaseMode) this._dirty = true;
     }
   
     /**
@@ -659,8 +664,9 @@ import {
     importSaveString(jsonStr) {
       try {
         const parsed = JSON.parse(jsonStr);
-        if (!parsed || typeof parsed !== 'object') return false;
-        this.exitShowcaseMode();
+        if (this._isShowcaseMode || !this._isJourney(parsed) ||
+            ![1, 2, SCHEMA_VERSION].includes(parsed.version)) return false;
+        const previous = this._journey;
         if (parsed.version === 1) {
           this._journey = this._sanitizeJourney(this._migrateV2ToV3(this._migrateV1ToV2(parsed)));
         } else if (parsed.version === 2) {
@@ -668,7 +674,9 @@ import {
         } else {
           this._journey = this._sanitizeJourney(parsed);
         }
-        return this.save();
+        if (this.save()) return true;
+        this._journey = previous;
+        return false;
       } catch (_) {
         return false;
       }
