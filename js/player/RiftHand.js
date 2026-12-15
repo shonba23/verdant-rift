@@ -13,7 +13,8 @@ const DAMAGE_CRIMSON = 0xff3b30;
 // wrist->fingertip axis, back-of-hand direction, palm centre; all in raw model units).
 // `scale` and `mount` place it in the viewmodel rig (metres, rig-local).
 // The Meshy "Arcane Gauntlet of the Azure Core" is modelled upright (fingers +Y), back of the
-// hand toward +Z, as a LEFT hand: `mirrorX` flips it into the player's right hand.
+// hand toward +Z, as a LEFT hand. `mirrorX: true` flips it into a right-hand shape; shon asked for
+// the hand mirrored in place (15 Dec), so it is drawn unflipped at the same spot on screen.
 // Which hand the player holds the gauntlet in. 'left' mirrors the whole viewmodel rig (see constructor).
 export const HAND_SIDE = 'right';
 
@@ -22,7 +23,7 @@ export const CUSTOM_MODEL_FRAME = {
   axis: [0.0, 1.0, 0.0],
   dorsal: [0.0, 0.0, 1.0],
   palm: [0.0, 0.32, -0.06],
-  mirrorX: true,
+  mirrorX: false,
   scale: 0.175,
   mount: [0.0, -0.006, 0.068],
   // Relaxed "ready" hand low in the right corner, fingers reaching forward-left, forearm leaving
@@ -1026,11 +1027,14 @@ export class RiftHand {
       if (isRing) this._customRingMesh = m;
     }
     // Forearm from the Rift Hand sheet: verdigris bronze vambrace + sleeve, same model space
-    inner.add(buildRiftVambrace({
+    // (built in the flipped hand's space, so it follows the hand's mirroring)
+    const vambrace = buildRiftVambrace({
       geo: (g) => this._trackGeo(g),
       mat: (m) => this._trackMat(m),
       tex: (t) => this._trackTex(t),
-    }));
+    });
+    if (!F.mirrorX) vambrace.scale.x = -1;
+    inner.add(vambrace);
 
     // Palm centre (model space) drives where the cast orb, magic circle and sparks ignite
     const palm = new THREE.Vector3().fromArray(F.palm).applyMatrix4(basis).multiplyScalar(F.scale).add(inner.position);
